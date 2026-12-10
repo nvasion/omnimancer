@@ -143,3 +143,48 @@ class TestApplyEnvOverrides:
         effective = apply_env_overrides(_config())
         assert effective.default_provider == "claude"
         assert effective.providers["openai"].base_url is None
+
+
+class TestBedrockRegionEnv:
+    """OMNIMANCER_BEDROCK_REGION (fallback AWS_REGION) sets the Bedrock region.
+
+    Factory injects the region per spawn; without this the region could only
+    come from a config file and env-only runs silently used us-east-1.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _clean_region_env(self, monkeypatch):
+        monkeypatch.delenv("AWS_REGION", raising=False)
+        monkeypatch.delenv("OMNIMANCER_BEDROCK_REGION", raising=False)
+
+    def test_bedrock_region_from_env(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_BEDROCK_API_KEY", "tok")
+        monkeypatch.setenv("OMNIMANCER_BEDROCK_REGION", "eu-west-1")
+        effective = apply_env_overrides(_config())
+        assert effective.providers["bedrock"].aws_region == "eu-west-1"
+
+    def test_bedrock_region_falls_back_to_aws_region(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_BEDROCK_API_KEY", "tok")
+        monkeypatch.setenv("AWS_REGION", "ap-south-1")
+        effective = apply_env_overrides(_config())
+        assert effective.providers["bedrock"].aws_region == "ap-south-1"
+
+    def test_bedrock_region_env_overrides_config(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_BEDROCK_REGION", "eu-west-1")
+        config = _config()
+        config.providers["bedrock"] = ProviderConfig(
+            api_key="enc", model="m", aws_region="us-west-2"
+        )
+        effective = apply_env_overrides(config)
+        assert effective.providers["bedrock"].aws_region == "eu-west-1"
+
+    def test_region_alone_does_not_create_bedrock_provider(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_BEDROCK_REGION", "eu-west-1")
+        effective = apply_env_overrides(_config())
+        assert "bedrock" not in effective.providers
+
+    def test_region_ignored_for_other_providers(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_BEDROCK_REGION", "eu-west-1")
+        monkeypatch.setenv("OMNIMANCER_OPENAI_BASE_URL", "http://proxy/v1")
+        effective = apply_env_overrides(_config())
+        assert effective.providers["openai"].aws_region is None
