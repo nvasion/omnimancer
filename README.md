@@ -444,6 +444,10 @@ export DIGITALOCEAN_INFERENCE_KEY="..."
 export OMNIMANCER_OPENAI_BASE_URL="http://localhost:1234/v1"
 export OMNIMANCER_DIGITALOCEAN_MODEL="llama3.3-70b-instruct"
 
+# AWS Bedrock: API key (bearer token) + region (falls back to AWS_REGION, then us-east-1)
+export OMNIMANCER_BEDROCK_API_KEY="ABSK..."
+export OMNIMANCER_BEDROCK_REGION="eu-west-1"
+
 # Pick the default provider for this run
 export OMNIMANCER_DEFAULT_PROVIDER="digitalocean"
 omn
