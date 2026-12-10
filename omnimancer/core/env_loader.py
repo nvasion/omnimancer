@@ -74,9 +74,11 @@ def load_provider_env_overrides(provider_name: str) -> Dict[str, str]:
                                          key in ENV_VAR_MAPPING)
         OMNIMANCER_<PROVIDER>_BASE_URL
         OMNIMANCER_<PROVIDER>_MODEL
+        OMNIMANCER_BEDROCK_REGION       (bedrock only; falls back to AWS_REGION)
 
     Returns:
-        Dict with any of the keys "api_key", "base_url", "model" that were set.
+        Dict with any of the keys "api_key", "base_url", "model", "aws_region"
+        that were set.
     """
     prefix = _omnimancer_env_prefix(provider_name)
     overrides: Dict[str, str] = {}
@@ -94,6 +96,13 @@ def load_provider_env_overrides(provider_name: str) -> Dict[str, str]:
     model = os.environ.get(f"{prefix}_MODEL")
     if model:
         overrides["model"] = model
+
+    # Region alone never materializes a provider (it is not in
+    # ENV_VAR_SUFFIXES); it only configures one that a key/base URL creates.
+    if provider_name == "bedrock":
+        region = os.environ.get(f"{prefix}_REGION") or os.environ.get("AWS_REGION")
+        if region:
+            overrides["aws_region"] = region
 
     return overrides
 
@@ -194,6 +203,7 @@ def apply_env_overrides(config: "Config") -> "Config":
         conventional key (e.g. OPENAI_API_KEY, DIGITALOCEAN_INFERENCE_KEY).
       - Per-provider endpoint via OMNIMANCER_<PROVIDER>_BASE_URL.
       - Per-provider model via OMNIMANCER_<PROVIDER>_MODEL.
+      - Bedrock region via OMNIMANCER_BEDROCK_REGION (fallback AWS_REGION).
       - Default provider via OMNIMANCER_DEFAULT_PROVIDER.
 
     A provider entry is created on the fly when env vars define one that is not
@@ -238,6 +248,8 @@ def apply_env_overrides(config: "Config") -> "Config":
             provider_config.base_url = overrides["base_url"]
         if "model" in overrides:
             provider_config.model = overrides["model"]
+        if "aws_region" in overrides:
+            provider_config.aws_region = overrides["aws_region"]
 
     if default_override:
         effective.default_provider = default_override

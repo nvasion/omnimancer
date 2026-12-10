@@ -1008,3 +1008,25 @@ class TestBedrockProviderCapabilities:
     def test_supports_streaming(self, bedrock_provider):
         """Test that Bedrock supports streaming."""
         assert bedrock_provider.supports_streaming() is True
+
+
+class TestBedrockRegionWiring:
+    """The configured region must reach the provider's endpoint."""
+
+    def test_factory_passes_config_region_to_provider(self):
+        from omnimancer.providers.factory import ProviderFactory
+        from omnimancer.core.models import ProviderConfig
+
+        config = ProviderConfig(
+            api_key="tok", model="us.anthropic.x-v1:0", aws_region="eu-west-1"
+        )
+        provider = ProviderFactory.create_provider("bedrock", config)
+        assert provider.base_url == "https://bedrock-runtime.eu-west-1.amazonaws.com"
+
+    def test_unset_region_defaults_to_us_east_1(self):
+        from omnimancer.providers.factory import ProviderFactory
+        from omnimancer.core.models import ProviderConfig
+
+        config = ProviderConfig(api_key="tok", model="us.anthropic.y-v1:0")
+        provider = ProviderFactory.create_provider("bedrock", config)
+        assert provider.base_url == "https://bedrock-runtime.us-east-1.amazonaws.com"
