@@ -1014,8 +1014,8 @@ class TestBedrockRegionWiring:
     """The configured region must reach the provider's endpoint."""
 
     def test_factory_passes_config_region_to_provider(self):
-        from omnimancer.providers.factory import ProviderFactory
         from omnimancer.core.models import ProviderConfig
+        from omnimancer.providers.factory import ProviderFactory
 
         config = ProviderConfig(
             api_key="tok", model="us.anthropic.x-v1:0", aws_region="eu-west-1"
@@ -1024,8 +1024,8 @@ class TestBedrockRegionWiring:
         assert provider.base_url == "https://bedrock-runtime.eu-west-1.amazonaws.com"
 
     def test_unset_region_defaults_to_us_east_1(self):
-        from omnimancer.providers.factory import ProviderFactory
         from omnimancer.core.models import ProviderConfig
+        from omnimancer.providers.factory import ProviderFactory
 
         config = ProviderConfig(api_key="tok", model="us.anthropic.y-v1:0")
         provider = ProviderFactory.create_provider("bedrock", config)
