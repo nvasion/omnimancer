@@ -653,3 +653,90 @@ class TestMcpCompletions:
         cm = CompletionManager()
         completions = cm.get_completions("/mcp", 0, "", [])
         assert "add" in completions
+
+
+# ===========================================================================
+# Parser validation (parse_command runs BEFORE the engine ever sees /mcp)
+# ===========================================================================
+
+
+class TestMcpParserValidation:
+    """The REPL parses and validates /mcp before CoreEngine routes it, so an
+    action the engine supports is unreachable if the parser rejects it."""
+
+    @pytest.mark.parametrize(
+        "line, expected_args",
+        [
+            ("/mcp", []),
+            ("/mcp status", ["status"]),
+            ("/mcp reload", ["reload"]),
+            ("/mcp health", ["health"]),
+            ("/mcp connect gemini-image", ["connect", "gemini-image"]),
+            ("/mcp disconnect gemini-image", ["disconnect", "gemini-image"]),
+            ("/mcp servers", ["servers"]),
+            ("/mcp tools", ["tools"]),
+            ("/mcp tools gemini-image", ["tools", "gemini-image"]),
+            ("/mcp remove myserver", ["remove", "myserver"]),
+            ("/mcp add myserver echo", ["add", "myserver", "echo"]),
+            (
+                "/mcp add fs npx -y @modelcontextprotocol/server-filesystem /tmp",
+                [
+                    "add",
+                    "fs",
+                    "npx",
+                    "-y",
+                    "@modelcontextprotocol/server-filesystem",
+                    "/tmp",
+                ],
+            ),
+            (
+                "/mcp add remote --url http://localhost:8080/mcp --transport sse",
+                [
+                    "add",
+                    "remote",
+                    "--url",
+                    "http://localhost:8080/mcp",
+                    "--transport",
+                    "sse",
+                ],
+            ),
+        ],
+    )
+    def test_engine_actions_parse(self, line, expected_args):
+        from omnimancer.cli.commands import CommandType, SlashCommand, parse_command
+
+        cmd = parse_command(line)
+        assert cmd.type == CommandType.SLASH_COMMAND
+        assert cmd.parameters["command"] == SlashCommand.MCP
+        assert cmd.parameters["args"] == expected_args
+
+    def test_unknown_action_rejected_and_lists_valid_actions(self):
+        from omnimancer.cli.commands import parse_command
+
+        with pytest.raises(ValueError) as exc:
+            parse_command("/mcp bogus")
+        message = str(exc.value)
+        for action in ("tools", "servers", "add", "remove"):
+            assert action in message
+
+    def test_non_add_actions_still_limited_to_one_server_name(self):
+        from omnimancer.cli.commands import parse_command
+
+        with pytest.raises(ValueError):
+            parse_command("/mcp connect one two")
+
+    def test_every_completed_action_parses(self):
+        """Tab completion must never offer an action the parser rejects."""
+        from omnimancer.cli.commands import parse_command
+        from omnimancer.cli.completion import CompletionManager
+
+        for action in CompletionManager().get_completions("mcp", 0, "", []):
+            parse_command(f"/mcp {action}")
+
+    def test_help_text_lists_real_actions(self):
+        from omnimancer.cli.display import DisplayMixin
+
+        text = DisplayMixin()._get_command_help_content("mcp")
+        for action in ("tools", "servers", "add", "remove", "connect"):
+            assert action in text
+        assert "list" not in text

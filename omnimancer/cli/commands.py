@@ -346,23 +346,20 @@ def _validate_command_args(command: SlashCommand, args: List[str]) -> List[str]:
             raise ValueError("Filename contains invalid characters")
 
     elif command == SlashCommand.MCP:
-        if len(args) > 2:
-            raise ValueError(
-                "MCP command accepts at most two" " arguments: action and server name"
-            )
-
         if args:
             action = args[0].lower()
-            valid_actions = [
-                "status",
-                "reload",
-                "connect",
-                "disconnect",
-                "health",
-            ]
-            if action not in valid_actions:
-                valid_str = ", ".join(valid_actions)
+            if action not in MCP_ACTIONS:
+                valid_str = ", ".join(MCP_ACTIONS)
                 raise ValueError("Invalid MCP action. Valid" f" actions: {valid_str}")
+
+            # 'add' takes a server command line or --url flags of any length;
+            # CoreEngine._mcp_add validates those. Everything else takes at
+            # most one server name.
+            if action != "add" and len(args) > 2:
+                raise ValueError(
+                    "MCP command accepts at most two"
+                    " arguments: action and server name"
+                )
 
     elif command in [
         SlashCommand.HELP,
@@ -621,3 +618,17 @@ def validate_command_syntax(command: Command) -> bool:
 # Constants for input validation
 MAX_MESSAGE_LENGTH = 10000  # Maximum length for chat messages
 MAX_INPUT_LENGTH = 50000  # Maximum length for any input
+
+# /mcp actions routed by CoreEngine._handle_mcp_command. Keep in step with
+# that router and the /mcp completion list in completion.py.
+MCP_ACTIONS = (
+    "status",
+    "reload",
+    "connect",
+    "disconnect",
+    "health",
+    "servers",
+    "tools",
+    "add",
+    "remove",
+)

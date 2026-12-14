@@ -220,6 +220,7 @@ class H2LRun:
             on_wait=self._wait_observer(f"planner {self.config.high.label}"),
             allow_bash=self.planner_bash,
             max_iterations=self.config.planner_max_iterations,
+            worker_tools=list(self.config.worker_tools),
         )
         with self._high_context():
             result: PlanResult = await planner.plan(goal)
@@ -452,7 +453,13 @@ class H2LRun:
                     story,
                     ref,
                     tiers.high,
-                    worker_tools=[t.name for t in CODING_AGENT_TOOLS],
+                    # Every built-in plus the MCP tools workers were allowed.
+                    worker_tools=list(
+                        dict.fromkeys(
+                            [t.name for t in CODING_AGENT_TOOLS]
+                            + list(self.config.worker_tools)
+                        )
+                    ),
                     allow_read=True,
                     max_iterations=30,
                     run_id=self.run_id,
