@@ -362,6 +362,8 @@ OPERATION MARKERS - USE THESE TO EXECUTE ACTIONS:
 - [FILE_WRITE:filename] content [/FILE_WRITE]
   - Write/create a file (requires approval if exists)
 - [FILE_READ:filename] - Read a file (fuzzy matching enabled)
+- [SKILL:name] or [SKILL:name arguments] - Load a listed skill's
+  instructions on demand, then follow them
 - [FILE_DELETE:filename] - Delete a file (requires approval)
 
 🔍 Smart Search Operations (no explicit paths needed):
