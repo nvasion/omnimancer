@@ -274,3 +274,56 @@ def test_raising_check_hides_skill_without_propagating(tmp_path):
     cat = discover_skills(cwd=cwd, home=home, path_readable=boom)
     assert cat.skills == []
     assert any(p.location == str(f) for p in cat.problems)
+
+
+# --- final-review fixes -----------------------------------------------------
+
+
+def test_non_string_name_or_description_is_a_problem(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    _skill(home, ".omnimancer/skills/listdesc", "name: listdesc\ndescription: [a, b]")
+    _skill(home, ".omnimancer/skills/numname", "name: 123\ndescription: fine")
+    cat = discover_skills(cwd=cwd, home=home)
+    assert cat.skills == []
+    assert len(cat.problems) == 2
+    assert all("must be strings" in p.reason for p in cat.problems)
+
+
+def test_yaml_alias_bomb_is_a_problem_and_fast(tmp_path):
+    import time
+
+    home, repo, cwd = _fx(tmp_path)
+    letters = "abcdefghi"
+    lines = ["a: &a [" + ",".join(['"x"'] * 9) + "]"]
+    for prev, cur in zip(letters, letters[1:]):
+        lines.append(f"{cur}: &{cur} [" + ",".join([f"*{prev}"] * 9) + "]")
+    lines.append("description: *i")
+    front = "\n".join(lines)
+    assert len(front) < 16 * 1024
+    _skill(home, ".omnimancer/skills/bomb", front)
+    start = time.monotonic()
+    cat = discover_skills(cwd=cwd, home=home)
+    elapsed = time.monotonic() - start
+    assert elapsed < 2
+    assert cat.skills == []
+    assert any("must be strings" in p.reason for p in cat.problems)
+
+
+def test_skills_within_one_source_are_sorted_by_name(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    _skill(home, ".omnimancer/skills/a-dir", _front("zeta"))
+    _skill(home, ".omnimancer/skills/b-dir", _front("alpha"))
+    cat = discover_skills(cwd=cwd, home=home)
+    assert [s.name for s in cat.skills] == ["alpha", "zeta"]
+
+
+def test_readable_check_falls_back_when_engine_chain_raises(tmp_path):
+    class Exploding:
+        @property
+        def file_system(self):
+            raise RuntimeError("engine not ready")
+
+    check = readable_check_for(Exploding())
+    ok = tmp_path / "ok" / "SKILL.md"
+    assert check(ok) is True
+    assert check(tmp_path / "api-key-setup" / "SKILL.md") is False

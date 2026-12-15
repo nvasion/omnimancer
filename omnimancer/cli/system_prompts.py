@@ -531,7 +531,9 @@ def _skills_listing_cap() -> int:
 
 
 def _one_line_description(text: str) -> str:
-    flat = " ".join(text.split())
+    from ..core.skills import strip_control_chars
+
+    flat = " ".join(strip_control_chars(text).split())
     if len(flat) > _SKILL_DESC_CHARS:
         return flat[:_SKILL_DESC_CHARS].rstrip() + "…"
     return flat

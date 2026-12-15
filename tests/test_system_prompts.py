@@ -727,6 +727,13 @@ class TestSkillsSection:
         assert len(desc) <= 201
         assert desc.endswith("…")
 
+    def test_description_control_characters_stripped(self):
+        # YAML double-quoted escapes reach the parsed description verbatim.
+        self._skill("alpha", desc='"a\\eb\\x07c\\x9bd\\x85e\\tf"')
+        prompt = build_agent_prompt(supports_tools=True)
+        line = [ln for ln in prompt.splitlines() if ln.startswith("- alpha: ")][0]
+        assert line == "- alpha: abcde f"
+
     def test_listing_cap_falls_back_to_names(self, monkeypatch):
         monkeypatch.setenv("OMNIMANCER_SKILLS_BYTES", "300")
         for i in range(20):

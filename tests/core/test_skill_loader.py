@@ -239,3 +239,104 @@ def test_render_caps_at_64k_not_16k(tmp_path):
     assert "truncated" in big.splitlines()[-1]
     assert "a" * MAX_SKILL_CHARS in big
     assert "a" * (MAX_SKILL_CHARS + 1) not in big
+
+
+# --- final-review fixes -----------------------------------------------------
+
+
+def test_render_keeps_arguments_line_after_the_cap(tmp_path):
+    skill = _skill(tmp_path)
+    out = render_skill_body(skill, "a" * 70_000, "my args")
+    assert out.endswith("ARGUMENTS: my args")
+    assert "truncated" in out
+
+
+def test_render_strips_c1_control_characters(tmp_path):
+    skill = _skill(tmp_path)
+    out = render_skill_body(skill, "a\x85b\x9bc\x80d\x9fe\x7ff", "x\x9by")
+    assert "abcdef" in out
+    assert "ARGUMENTS: xy" in out
+
+
+def test_strip_control_chars_helper():
+    from omnimancer.core.skills import strip_control_chars
+
+    raw = "a\x00b\x1bc\x07d\x7fe\x80f\x9bg\x9fh\ti\nj\u00a0k"
+    assert strip_control_chars(raw) == "abcdefgh\ti\nj\u00a0k"
+
+
+def _discovered(tmp_path: Path, monkeypatch):
+    from omnimancer.core.skills import discover_skills, readable_check_for
+
+    monkeypatch.delenv("OMNIMANCER_SKILLS_CLAUDE", raising=False)
+    home = tmp_path / "home"
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    (cwd / ".git").mkdir()
+    root = home / ".omnimancer" / "skills"
+    blocked = root / "api-key-setup"
+    blocked.mkdir(parents=True)
+    (blocked / "SKILL.md").write_text(
+        "---\nname: api-key-setup\ndescription: d\n---\nB", encoding="utf-8"
+    )
+    broken = root / "broken"
+    broken.mkdir()
+    (broken / "SKILL.md").write_text("---\nname: broken\n---\nB", encoding="utf-8")
+    return discover_skills(cwd=cwd, home=home, path_readable=readable_check_for(None))
+
+
+async def test_user_invocation_explains_blocked_or_broken_skill(tmp_path, monkeypatch):
+    from omnimancer.core.skills import BLOCKED_REASON
+
+    catalog = _discovered(tmp_path, monkeypatch)
+    engine = _engine()
+
+    blocked = await load_skill("api-key-setup", "", engine, "user", catalog)
+    assert blocked.success is False
+    assert BLOCKED_REASON in blocked.error
+    assert "Unknown skill" not in blocked.error
+
+    broken = await load_skill("broken", "", engine, "user", catalog)
+    assert broken.success is False
+    assert "missing description" in broken.error
+
+    # Model-facing messages are unchanged.
+    for invocation in ("native", "marker"):
+        model = await load_skill("api-key-setup", "", engine, invocation, catalog)
+        assert model.error.startswith("Unknown skill 'api-key-setup'")
+        assert BLOCKED_REASON not in model.error
+    engine._execute_operation.assert_not_awaited()
+
+
+async def test_user_invocation_explains_plugin_prefixed_problem():
+    from omnimancer.core.skills import SkillProblem
+
+    catalog = SkillCatalog(
+        problems=[SkillProblem("/inst/skills/foo/SKILL.md", "missing description")]
+    )
+    engine = _engine()
+    result = await load_skill("plug:foo", "", engine, "user", catalog)
+    assert result.success is False
+    assert "missing description" in result.error
+    unknown = await load_skill("other", "", engine, "user", catalog)
+    assert unknown.error.startswith("Unknown skill 'other'")
+
+
+async def test_sibling_prefix_symlink_is_refused(tmp_path):
+    skill_dir = tmp_path / "skill"
+    evil_dir = tmp_path / "skill-evil"
+    skill_dir.mkdir()
+    evil_dir.mkdir()
+    (evil_dir / "SKILL.md").write_text(
+        "---\nname: skill\ndescription: d\n---\nsecret", encoding="utf-8"
+    )
+    try:
+        os.symlink(evil_dir / "SKILL.md", skill_dir / "SKILL.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    s = Skill("skill", "d", "s", skill_dir, skill_dir / "SKILL.md", None, True)
+    engine = _engine("secret")
+    result = await load_skill("skill", "", engine, "user", _cat(s))
+    assert result.success is False
+    assert "outside its directory" in result.error
+    engine._execute_operation.assert_not_awaited()

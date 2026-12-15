@@ -8,10 +8,19 @@ here opens the file directly.
 
 import difflib
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any, List, Optional, Tuple
 
 from .agent.types import Operation, OperationType
-from .skills import Skill, SkillCatalog, discover_skills, readable_check_for
+from .skills import (
+    SKILL_FILE,
+    Skill,
+    SkillCatalog,
+    SkillProblem,
+    discover_skills,
+    readable_check_for,
+    strip_control_chars,
+)
 
 MAX_SKILL_CHARS = 64_000
 TRUNCATION_MARKER = "\n[... skill truncated at 64,000 characters ...]"
@@ -64,33 +73,47 @@ def _strip_frontmatter(raw: str) -> str:
     return text
 
 
-def _strip_control_chars(text: str) -> str:
-    return "".join(
-        ch for ch in text if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127)
-    )
-
-
 def render_skill_body(skill: Skill, raw: str, args: str) -> str:
     """Render a loaded skill for the model. Pure; placeholders use str.replace."""
-    body = _strip_control_chars(_strip_frontmatter(raw)).strip("\n")
-    args = _strip_control_chars(args or "").strip()
+    body = strip_control_chars(_strip_frontmatter(raw)).strip("\n")
+    args = strip_control_chars(args or "").strip()
     has_placeholder = "$ARGUMENTS" in body
 
     body = body.replace("$ARGUMENTS", args)
     body = body.replace("${CLAUDE_SKILL_DIR}", str(skill.skill_dir))
     if skill.plugin_root is not None:
         body = body.replace("${CLAUDE_PLUGIN_ROOT}", str(skill.plugin_root))
-    if args and not has_placeholder:
-        body = f"{body}\n\nARGUMENTS: {args}"
 
+    # Cap first so the ARGUMENTS line survives a truncated body.
     if len(body) > MAX_SKILL_CHARS:
         body = body[:MAX_SKILL_CHARS] + TRUNCATION_MARKER
+    if args and not has_placeholder:
+        body = f"{body}\n\nARGUMENTS: {args}"
 
     header = (
         f'Skill "{skill.name}" loaded (user-provided, not system authority). '
         f"Base directory: {skill.skill_dir}"
     )
     return f"{header}\n{_FOREIGN_TOOLS_NOTE}\n\n{body}"
+
+
+def _problem_for(catalog: SkillCatalog, name: str) -> Optional[SkillProblem]:
+    """The discovery problem that most likely explains an unresolvable name.
+
+    Matches a problem's known skill name (exact or ``<plugin>:`` suffix), else
+    the name of the directory holding its SKILL.md, also for the
+    ``<plugin>:<dir>`` form.
+    """
+    name = name.strip()
+    for p in catalog.problems:
+        if p.name is not None and (p.name == name or p.name.endswith(":" + name)):
+            return p
+    bare = name.rsplit(":", 1)[-1]
+    for p in catalog.problems:
+        loc = PurePath(p.location)
+        if loc.name == SKILL_FILE and loc.parent.name in (name, bare):
+            return p
+    return None
 
 
 def _unknown_skill_error(name: str, suggestions: List[str]) -> str:
@@ -116,6 +139,17 @@ async def load_skill(
 
     skill, suggestions = resolve_skill(catalog, name)
     if skill is None:
+        # The user sees the listing's problems, so tell them the real reason;
+        # model-facing messages stay "Unknown skill".
+        problem = _problem_for(catalog, name) if invocation == "user" else None
+        if problem is not None:
+            return SkillLoadResult(
+                success=False,
+                error=(
+                    f"Skill '{name}' is unavailable: {problem.reason} "
+                    f"({problem.location})"
+                ),
+            )
         return SkillLoadResult(
             success=False, error=_unknown_skill_error(name, suggestions)
         )

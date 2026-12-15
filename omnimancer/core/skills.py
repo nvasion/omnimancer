@@ -39,6 +39,8 @@ class Skill:
 class SkillProblem:
     location: str
     reason: str
+    # The skill name, when known (a parsed skill hidden by the read gate).
+    name: Optional[str] = None
 
 
 @dataclass
@@ -57,6 +59,13 @@ def skills_enabled() -> bool:
 
 def claude_sources_enabled() -> bool:
     return os.environ.get("OMNIMANCER_SKILLS_CLAUDE") != "0"
+
+
+def strip_control_chars(text: str) -> str:
+    """Drop C0 controls (except newline and tab), DEL, and C1 controls."""
+    return "".join(
+        ch for ch in text if ch in "\n\t" or not (ord(ch) < 32 or 127 <= ord(ch) <= 159)
+    )
 
 
 def _read_head(path: Path) -> str:
@@ -99,15 +108,23 @@ def _parse_skill_file(
     if not isinstance(front, dict):
         return SkillProblem(location, "frontmatter is not a mapping")
 
+    # Type-check before touching values: str() of a YAML alias bomb (nested
+    # lists of shared anchors) expands exponentially. Never stringify or
+    # iterate any other frontmatter value.
     raw_name = front.get("name")
-    name = skill_file.parent.name if raw_name is None else str(raw_name).strip()
+    description = front.get("description")
+    if (raw_name is not None and not isinstance(raw_name, str)) or (
+        description is not None and not isinstance(description, str)
+    ):
+        return SkillProblem(location, "name and description must be strings")
+
+    name = skill_file.parent.name if raw_name is None else raw_name.strip()
     if not NAME_RE.match(name):
         return SkillProblem(location, f"invalid skill name {name!r}")
 
-    description = front.get("description")
-    if description is None or not str(description).strip():
+    description = " ".join(strip_control_chars(description or "").split())
+    if not description:
         return SkillProblem(location, "missing description")
-    description = " ".join(str(description).split())
 
     disabled = front.get("disable-model-invocation") is True
     return Skill(
@@ -204,7 +221,10 @@ def discover_skills(
             if key in seen_roots:
                 continue
             seen_roots.add(key)
-            for item in _scan_root(root, source):
+            # Within one source, order by name (walk order is incidental).
+            found = _scan_root(root, source)
+            found.sort(key=lambda r: r.name if isinstance(r, Skill) else "")
+            for item in found:
                 _add(catalog, item, path_readable)
         if claude_sources_enabled():
             _discover_plugin_skills(catalog, cwd, home, path_readable)
@@ -221,12 +241,12 @@ def readable_check_for(agent_engine: Any) -> Callable[[Path], bool]:
     """Build a read-gate predicate from the engine's live PermissionController.
 
     Falls back to a fresh controller when the engine (or any attribute on the
-    path to its controller) is missing. Gains no skill exception.
+    path to its controller) is missing or raises. Gains no skill exception.
     """
     controller = None
     try:
         controller = agent_engine.file_system.security.permissions
-    except AttributeError:
+    except Exception:
         pass
     if controller is None:
         from .security.permission_controller import PermissionController
@@ -247,7 +267,7 @@ def _add(
             logger.debug("skill read check failed for %s: %s", item.skill_file, e)
             readable = False
         if not readable:
-            item = SkillProblem(str(item.skill_file), BLOCKED_REASON)
+            item = SkillProblem(str(item.skill_file), BLOCKED_REASON, item.name)
     if isinstance(item, SkillProblem):
         logger.debug("skill problem at %s: %s", item.location, item.reason)
         catalog.problems.append(item)
