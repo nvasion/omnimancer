@@ -369,7 +369,9 @@ Model available: {'Yes' if model_info else 'No'}"""
         self.console.print(status_panel)
 
     def _show_user_message(self, message: str) -> None:
-        user_panel = Panel(message, title="You", border_style="green")
+        # Text, not str: user text (and skill bodies) must never be parsed as
+        # Rich markup — a stray "[/tag]" would raise MarkupError.
+        user_panel = Panel(Text(message), title="You", border_style="green")
         self.console.print(user_panel)
 
     def _show_assistant_message(self, message: str, model: str) -> None:

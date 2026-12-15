@@ -910,8 +910,9 @@ class CommandLineInterface(
             command: Chat message command whose completion is owned by the caller.
         """
 
-        # Show user message
-        self._show_user_message(command.content)
+        # Show user message (a short summary when the submitter supplied one,
+        # e.g. /skills; the full content is still what is sent).
+        self._show_user_message(command.parameters.get("display_text", command.content))
 
         # e: prefix — enhance the draft first (PromptFoundry port). Parity
         # with the user's Claude Code hook: the enhanced prompt is sent

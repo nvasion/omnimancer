@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rich.markup import escape
 from rich.table import Table
 
 from ..core.skill_loader import load_skill
@@ -46,9 +47,12 @@ async def handle_skills_command(cli: Any, command: Command) -> None:
         # Skill text may come from untrusted project or plugin files: an
         # @path inside it must not inject files outside the operation gate.
         submission.parameters["skip_file_mentions"] = True
+        # The panel shows this short summary; the full body goes to the model.
+        submission.parameters["display_text"] = " ".join(["/skills", *args])
         await cli._handle_chat_message(submission)
     else:
-        cli._show_error(result.error)
+        # Errors can quote skill files and paths: never parse them as markup.
+        cli._show_error(escape(result.error or ""))
 
 
 def _list_skills(cli: Any, agent_engine: Any) -> None:

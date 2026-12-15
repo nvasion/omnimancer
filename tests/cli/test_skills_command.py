@@ -192,3 +192,57 @@ async def test_turn_expands_file_mentions_unless_skipped(
     sent = cli.engine.send_message.await_args.args[0]
     assert ("TOPSECRET" in sent) is expect_injected
     assert "@secret.txt" in sent
+
+
+async def test_invoked_skill_with_markup_shows_short_summary_not_body():
+    cli = make_turn_cli()
+    del cli._show_user_message  # use the real DisplayMixin panel
+    cli._handle_chat_message = cli._handle_chat_message_turn
+    body = "Step [/COMMAND_EXEC] then [x] and [/\\] SKILL-BODY-TEXT"
+    result = SkillLoadResult(True, body, None, skill("demo"))
+    with patch(
+        "omnimancer.cli.skills_command.load_skill",
+        new=AsyncMock(return_value=result),
+    ):
+        await handle_skills_command(cli, slash("/skills demo a b"))
+    out = cli.console.file.getvalue()
+    assert "/skills demo a b" in out
+    assert "SKILL-BODY-TEXT" not in out
+    sent = cli.engine.send_message.await_args.args[0]
+    assert "SKILL-BODY-TEXT" in sent
+
+
+async def test_invoke_sets_short_display_text():
+    cli = make_cli()
+    result = SkillLoadResult(True, "x" * 500, None, skill("demo"))
+    with patch(
+        "omnimancer.cli.skills_command.load_skill",
+        new=AsyncMock(return_value=result),
+    ):
+        await handle_skills_command(cli, slash("/skills demo a b"))
+    sent = cli._handle_chat_message.await_args.args[0]
+    assert sent.parameters["display_text"] == "/skills demo a b"
+    assert sent.content == "x" * 500
+
+
+def test_user_message_panel_never_parses_markup():
+    from omnimancer.cli.interface import CommandLineInterface
+
+    cli = CommandLineInterface.__new__(CommandLineInterface)
+    cli.console = Console(file=StringIO(), width=200)
+    cli._show_user_message("[/x] [b]y[/b]")
+    assert "[/x] [b]y[/b]" in cli.console.file.getvalue()
+
+
+async def test_invoke_failure_error_is_markup_escaped():
+    from rich.markup import render
+
+    cli = make_cli()
+    error = "Skill 'bad' is unavailable: malformed YAML [/x] (/p/bad/SKILL.md)"
+    result = SkillLoadResult(False, "", error, None)
+    with patch(
+        "omnimancer.cli.skills_command.load_skill",
+        new=AsyncMock(return_value=result),
+    ):
+        await handle_skills_command(cli, slash("/skills bad"))
+    assert render(cli.errors[0]).plain == error
