@@ -220,3 +220,21 @@ CODING_AGENT_TOOLS = [
         auto_approved=True,
     ),
 ]
+
+
+SKILL_TOOL = ToolDefinition(
+    name="Skill",
+    description=(
+        "Load a skill by name from the skills list in the system prompt. "
+        "Optional args are passed to the skill."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "skill": {"type": "string", "description": "Skill name"},
+            "args": {"type": "string", "description": "Optional arguments"},
+        },
+        "required": ["skill"],
+    },
+    auto_approved=True,
+)

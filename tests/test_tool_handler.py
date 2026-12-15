@@ -1,6 +1,6 @@
 """Tests for the native tool call handler."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -14,6 +14,7 @@ from omnimancer.cli.tool_handler import (
 from omnimancer.core.agent.tool_definitions import CODING_AGENT_TOOLS
 from omnimancer.core.agent.types import OperationResult, OperationType
 from omnimancer.core.models import ToolCall
+from omnimancer.core.skill_loader import SkillLoadResult
 
 
 @pytest.fixture
@@ -674,3 +675,60 @@ class TestToolDefinitions:
             assert tool.name in TOOL_TO_OPERATION, (
                 f"No operation mapping for tool: " f"{tool.name}"
             )
+
+
+class TestSkillTool:
+    """The native Skill tool loads skills on demand."""
+
+    def test_skill_tool_present_only_when_enabled(self, tool_handler, monkeypatch):
+        monkeypatch.delenv("OMNIMANCER_SKILLS", raising=False)
+        names = [t.name for t in tool_handler.get_tool_definitions()]
+        assert "Skill" in names
+        monkeypatch.setenv("OMNIMANCER_SKILLS", "0")
+        names = [t.name for t in tool_handler.get_tool_definitions()]
+        assert "Skill" not in names
+
+    def test_skill_tool_auto_approved(self):
+        assert "Skill" in AUTO_APPROVED_TOOLS
+        assert TOOL_TO_OPERATION["Skill"] == OperationType.FILE_READ
+
+    async def test_skill_call_returns_full_body_over_16k(self, tool_handler):
+        body = "x" * 30000
+        loader = AsyncMock(return_value=SkillLoadResult(success=True, content=body))
+        with patch("omnimancer.cli.tool_handler.load_skill", loader):
+            result = await tool_handler.execute_tool_call(
+                ToolCall(name="Skill", arguments={"skill": "demo", "args": "a b"})
+            )
+        assert result.error is None
+        assert len(result.content) == 30000
+        loader.assert_awaited_once_with(
+            "demo", "a b", tool_handler.agent_engine, "native"
+        )
+
+    async def test_skill_call_error_is_surfaced(self, tool_handler):
+        loader = AsyncMock(
+            return_value=SkillLoadResult(success=False, error="Unknown skill: nope")
+        )
+        with patch("omnimancer.cli.tool_handler.load_skill", loader):
+            result = await tool_handler.execute_tool_call(
+                ToolCall(name="Skill", arguments={"skill": "nope"})
+            )
+        assert result.content == ""
+        assert result.error == "Unknown skill: nope"
+
+    async def test_skill_call_missing_skill_arg_errors(self, tool_handler):
+        loader = AsyncMock()
+        with patch("omnimancer.cli.tool_handler.load_skill", loader):
+            result = await tool_handler.execute_tool_call(
+                ToolCall(name="Skill", arguments={})
+            )
+        assert result.error
+        loader.assert_not_awaited()
+
+    async def test_skill_call_non_string_args_coerced(self, tool_handler):
+        loader = AsyncMock(return_value=SkillLoadResult(success=True, content="ok"))
+        with patch("omnimancer.cli.tool_handler.load_skill", loader):
+            await tool_handler.execute_tool_call(
+                ToolCall(name="Skill", arguments={"skill": "demo", "args": 5})
+            )
+        assert loader.await_args.args[1] == "5"

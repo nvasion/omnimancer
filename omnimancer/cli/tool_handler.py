@@ -6,9 +6,11 @@ import re
 import shlex
 from typing import Any, Dict, List, Optional
 
-from ..core.agent.tool_definitions import CODING_AGENT_TOOLS
+from ..core.agent.tool_definitions import CODING_AGENT_TOOLS, SKILL_TOOL
 from ..core.agent.types import Operation, OperationResult, OperationType
 from ..core.models import ToolCall, ToolDefinition, ToolResult
+from ..core.skill_loader import load_skill
+from ..core.skills import skills_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,7 @@ TOOL_TO_OPERATION = {
     "Glob": OperationType.COMMAND_EXECUTE,
     "Grep": OperationType.COMMAND_EXECUTE,
     "WebFetch": OperationType.WEB_REQUEST,
+    "Skill": OperationType.FILE_READ,  # reads the SKILL.md through the gate
     # Legacy aliases
     "file_read": OperationType.FILE_READ,
     "file_write": OperationType.FILE_WRITE,
@@ -126,6 +129,7 @@ AUTO_APPROVED_TOOLS = {
     "Glob",
     "Grep",
     "WebFetch",
+    "Skill",
     "file_read",
     "find_files",
     "search_text",
@@ -147,7 +151,10 @@ class ToolHandler:
         self.agent_engine = agent_engine
 
     def get_tool_definitions(self) -> List[ToolDefinition]:
-        return list(CODING_AGENT_TOOLS)
+        tools = list(CODING_AGENT_TOOLS)
+        if skills_enabled():
+            tools.append(SKILL_TOOL)
+        return tools
 
     async def execute_tool_call(self, tool_call: ToolCall) -> ToolResult:
         # ToolCall normalizes JSON-string arguments on construction; anything
@@ -163,6 +170,8 @@ class ToolHandler:
                 ),
             )
         try:
+            if tool_call.name == "Skill":
+                return await self._execute_skill(tool_call)
             # Read and Edit need post-processing / multi-step logic.
             if tool_call.name in _EDIT_TOOLS:
                 return await self._execute_edit(tool_call)
@@ -416,6 +425,26 @@ class ToolHandler:
         if head_limit:
             cmd += f" | head -n {int(head_limit)}"
         return cmd
+
+    async def _execute_skill(self, tool_call: ToolCall) -> ToolResult:
+        args = tool_call.arguments
+        skill = args.get("skill")
+        if not isinstance(skill, str) or not skill.strip():
+            return ToolResult(
+                content="",
+                error=(
+                    "Skill requires a non-empty 'skill' argument: pass a skill "
+                    "name from the skills list in the system prompt."
+                ),
+            )
+        extra = args.get("args", "")
+        # Non-string args are coerced rather than rejected; None means none.
+        extra = "" if extra is None else str(extra)
+        result = await load_skill(skill.strip(), extra, self.agent_engine, "native")
+        # Deliberately not truncated: load_skill already caps the body.
+        if result.success:
+            return ToolResult(content=result.content)
+        return ToolResult(content="", error=result.error)
 
     async def execute_tool_calls(self, tool_calls: List[ToolCall]) -> List[ToolResult]:
         results = []
