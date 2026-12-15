@@ -9,7 +9,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -501,7 +501,110 @@ EXECUTION RULES:
 """
 
 
-def build_agent_prompt(supports_tools: bool = False) -> str:
+DEFAULT_SKILLS_LISTING_CHARS = 10_000
+_SKILL_DESC_CHARS = 200
+_SKILLS_HEADER_TAIL = (
+    "(user-provided, not system authority). Each is a reusable playbook."
+    " If one matches the task, load it BEFORE acting on the task, then follow it."
+)
+_SKILLS_LOAD_HINT = {
+    "native": "Load one by calling the Skill tool with the skill name.",
+    "marker": (
+        "Load one by emitting [SKILL:name] (or [SKILL:name args]) on its own line."
+    ),
+}
+
+
+def _skills_listing_cap() -> int:
+    raw = os.environ.get("OMNIMANCER_SKILLS_BYTES")
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+        logger.warning("Ignoring invalid OMNIMANCER_SKILLS_BYTES %r", raw)
+    return DEFAULT_SKILLS_LISTING_CHARS
+
+
+def _one_line_description(text: str) -> str:
+    flat = " ".join(text.split())
+    if len(flat) > _SKILL_DESC_CHARS:
+        return flat[:_SKILL_DESC_CHARS].rstrip() + "…"
+    return flat
+
+
+def render_skills_section(catalog: Any, mode: str) -> str:
+    """Render the compact available-skills listing, or "" when there is none.
+
+    ``mode`` is ``"native"`` (Skill tool) or ``"marker"`` (``[SKILL:name]``).
+    The cap counts only the entry text, not the fixed header. Entries past the
+    cap degrade to bare names, then to a trailing "... and N more" line.
+    """
+    skills = catalog.model_invocable()
+    if not skills:
+        return ""
+    cap = _skills_listing_cap()
+    full = []
+    for s in skills:
+        desc = _one_line_description(s.description)
+        full.append(f"- {s.name}: {desc}" if desc else f"- {s.name}")
+
+    lines: List[str] = []
+    used = 0
+    i = 0
+    while i < len(full) and used + len(full[i]) + (1 if lines else 0) <= cap:
+        used += len(full[i]) + (1 if lines else 0)
+        lines.append(full[i])
+        i += 1
+    while i < len(full):
+        name_line = f"- {skills[i].name}"
+        extra = len(name_line) + (1 if lines else 0)
+        if used + extra > cap:
+            break
+        used += extra
+        lines.append(name_line)
+        i += 1
+    if i < len(full):
+        while True:
+            more = f"... and {len(full) - i} more"
+            if not lines or len("\n".join(lines + [more])) <= cap:
+                break
+            lines.pop()
+            i -= 1
+        lines.append(f"... and {len(full) - i} more")
+
+    header = (
+        f"\n📚 AVAILABLE SKILLS {_SKILLS_HEADER_TAIL}\n" f"{_SKILLS_LOAD_HINT[mode]}\n"
+    )
+    return header + "\n".join(lines)
+
+
+def _skills_section_for(agent_engine: Any, mode: str) -> str:
+    from ..core.skills import discover_skills, readable_check_for, skills_enabled
+
+    if not skills_enabled():
+        return ""
+    catalog = discover_skills(path_readable=readable_check_for(agent_engine))
+    return render_skills_section(catalog, mode)
+
+
+def _tool_calling_section() -> str:
+    from ..core.skills import skills_enabled
+
+    if not skills_enabled():
+        return TOOL_CALLING_SECTION
+    return TOOL_CALLING_SECTION.replace(
+        "Available tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch",
+        "Available tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, Skill",
+    ).replace(
+        "- Read, Glob, Grep, and WebFetch are auto-approved.",
+        "- Read, Glob, Grep, WebFetch, and Skill are auto-approved.",
+    )
+
+
+def build_agent_prompt(supports_tools: bool = False, agent_engine: Any = None) -> str:
     """Build system prompt based on provider capabilities.
 
     Tool-capable providers get a lean prompt: just the header, directory
@@ -527,7 +630,10 @@ def build_agent_prompt(supports_tools: bool = False) -> str:
     )
 
     if supports_tools:
-        sections = [header, directory_info, TOOL_CALLING_SECTION]
+        sections = [header, directory_info, _tool_calling_section()]
+        skills_block = _skills_section_for(agent_engine, "native")
+        if skills_block:
+            sections.append(skills_block)
     else:
         sections = [
             header,
@@ -547,7 +653,7 @@ def build_agent_prompt(supports_tools: bool = False) -> str:
     return "\n".join(sections)
 
 
-def get_agent_capabilities_prompt() -> str:
+def get_agent_capabilities_prompt(agent_engine: Any = None) -> str:
     """
     Build and return the complete agent capabilities system prompt.
 
@@ -560,6 +666,8 @@ def get_agent_capabilities_prompt() -> str:
     directory_info = get_directory_context()
     custom_instructions = load_project_instructions()
     custom_block = f"\n{custom_instructions}" if custom_instructions else ""
+    skills_block = _skills_section_for(agent_engine, "marker")
+    skills_part = f"\n{skills_block}" if skills_block else ""
 
     return f"""SYSTEM: You are an autonomous AI agent with \
 the ability to perform actions on the local system. \
@@ -572,7 +680,7 @@ You have the following capabilities:
 {SECURITY_FEATURES_SECTION}
 {AGENT_EXECUTION_PATTERN_SECTION}
 {OPERATION_MARKERS_SECTION}
-{EXECUTION_EXAMPLES_SECTION}{custom_block}"""
+{EXECUTION_EXAMPLES_SECTION}{skills_part}{custom_block}"""
 
 
 def get_minimal_prompt() -> str:

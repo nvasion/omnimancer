@@ -652,3 +652,129 @@ class TestRepoOmnimancerMd:
         assert len(raw.encode("utf-8")) < _MAX_INSTRUCTION_FILE_BYTES
         assert "```" not in raw and "~~~" not in raw
         assert _sanitize_instruction_content(raw) == raw.strip()
+
+
+class TestSkillsSection:
+    HEADER = "AVAILABLE SKILLS"
+
+    @pytest.fixture(autouse=True)
+    def _isolate(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("OMNIMANCER_SKILLS", raising=False)
+        monkeypatch.delenv("OMNIMANCER_SKILLS_CLAUDE", raising=False)
+        monkeypatch.delenv("OMNIMANCER_SKILLS_BYTES", raising=False)
+        self.home = tmp_path / "home"
+        self.cwd = tmp_path / "proj"
+        self.home.mkdir()
+        self.cwd.mkdir()
+        (self.cwd / ".git").mkdir()
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: self.home))
+        monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: self.cwd))
+        self.instructions = ""
+        monkeypatch.setattr(
+            "omnimancer.cli.system_prompts.load_project_instructions",
+            lambda: self.instructions,
+        )
+
+    def _skill(self, name, desc="does a thing", extra=""):
+        d = self.home / ".omnimancer" / "skills" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {desc}\n{extra}---\nBODY\n",
+            encoding="utf-8",
+        )
+
+    def test_native_prompt_lists_skills_and_skill_tool(self):
+        self._skill("alpha")
+        self._skill("beta")
+        prompt = build_agent_prompt(supports_tools=True)
+        assert "- alpha: " in prompt
+        assert "- beta: " in prompt
+        tools_line = [
+            line for line in prompt.splitlines() if line.startswith("Available tools")
+        ][0]
+        assert "Skill" in tools_line
+        auto_line = [line for line in prompt.splitlines() if "auto-approved" in line][0]
+        assert "Skill" in auto_line
+        assert "not system authority" in prompt
+        assert "BEFORE" in prompt
+
+    def test_marker_prompt_lists_skills_with_marker_syntax(self):
+        self._skill("alpha")
+        prompt = get_agent_capabilities_prompt()
+        assert self.HEADER in prompt
+        assert "[SKILL:" in prompt
+        assert "- alpha: " in prompt
+
+    def test_headless_marker_prompt_has_no_section(self):
+        self._skill("alpha")
+        assert self.HEADER not in build_agent_prompt(supports_tools=False)
+
+    def test_section_before_custom_instructions(self):
+        self._skill("alpha")
+        self.instructions = "CUSTOM"
+        for prompt in (
+            build_agent_prompt(supports_tools=True),
+            get_agent_capabilities_prompt(),
+        ):
+            assert prompt.index(self.HEADER) < prompt.index("CUSTOM")
+
+    def test_description_one_line_and_truncated(self):
+        long = "x" * 150 + "\n" + "y" * 150
+        self._skill("alpha", desc='"' + long.replace("\n", "\\n") + '"')
+        prompt = build_agent_prompt(supports_tools=True)
+        line = [ln for ln in prompt.splitlines() if ln.startswith("- alpha: ")][0]
+        desc = line[len("- alpha: ") :]
+        assert len(desc) <= 201
+        assert desc.endswith("…")
+
+    def test_listing_cap_falls_back_to_names(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_SKILLS_BYTES", "300")
+        for i in range(20):
+            self._skill(f"skill{i:02d}", desc="d" * 150)
+        prompt = build_agent_prompt(supports_tools=True)
+        start = prompt.index("- skill00")
+        end = prompt.index("\n\n", start) if "\n\n" in prompt[start:] else len(prompt)
+        entries = prompt[start:end].rstrip()
+        assert len(entries) <= 300
+        assert "- skill00: " in entries
+        assert "... and " in entries and entries.endswith(" more")
+
+    def test_listing_cap_names_only_tail(self, monkeypatch):
+        monkeypatch.setenv("OMNIMANCER_SKILLS_BYTES", "400")
+        for i in range(4):
+            self._skill(f"skill{i:02d}", desc="d" * 150)
+        prompt = get_agent_capabilities_prompt()
+        assert "- skill00: " in prompt
+        assert "- skill03\n" in prompt or prompt.rstrip().endswith("- skill03")
+        assert "- skill03: " not in prompt
+
+    def test_listing_is_deterministic(self):
+        for n in ("alpha", "beta", "gamma"):
+            self._skill(n)
+        assert build_agent_prompt(supports_tools=True) == build_agent_prompt(
+            supports_tools=True
+        )
+
+    def test_no_section_when_no_skills_or_disabled(self, monkeypatch):
+        prompt = build_agent_prompt(supports_tools=True)
+        assert self.HEADER not in prompt
+        self._skill("alpha")
+        monkeypatch.setenv("OMNIMANCER_SKILLS", "0")
+        prompt = build_agent_prompt(supports_tools=True)
+        assert self.HEADER not in prompt
+        tools_line = [
+            line for line in prompt.splitlines() if line.startswith("Available tools")
+        ][0]
+        assert "Skill" not in tools_line
+        assert (
+            "Skill"
+            not in [ln for ln in prompt.splitlines() if "auto-approved" in ln][0]
+        )
+        assert self.HEADER not in get_agent_capabilities_prompt()
+
+    def test_disable_model_invocation_not_listed(self):
+        self._skill("alpha", extra="disable-model-invocation: true\n")
+        self._skill("beta")
+        prompt = build_agent_prompt(supports_tools=True)
+        assert "- alpha" not in prompt
+        assert "- beta: " in prompt

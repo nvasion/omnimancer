@@ -3,7 +3,15 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from omnimancer.core.skills import discover_skills
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("OMNIMANCER_SKILLS", raising=False)
+    monkeypatch.delenv("OMNIMANCER_SKILLS_CLAUDE", raising=False)
 
 
 def _skill(root: Path, rel: str, name: str) -> None:

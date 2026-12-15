@@ -783,7 +783,9 @@ class CommandLineInterface(
 
     def _get_agent_capabilities_prompt(self) -> str:
         """Get system prompt for agent capabilities."""
-        return get_agent_capabilities_prompt()
+        return get_agent_capabilities_prompt(
+            agent_engine=getattr(self.engine, "agent_engine", None)
+        )
 
     def _cycle_session_approval_mode(self) -> None:
         """Shift+Tab handler: advance the /accept session approval mode."""
@@ -1060,7 +1062,9 @@ class CommandLineInterface(
         tool_handler = ToolHandler(agent_engine)
         tools = tool_handler.get_tool_definitions()
 
-        agent_prompt = build_agent_prompt(supports_tools=True)
+        agent_prompt = build_agent_prompt(
+            supports_tools=True, agent_engine=agent_engine
+        )
         current_message = f"{agent_prompt}\n\nUser: {user_message}"
 
         provider = getattr(self.engine, "current_provider", None)

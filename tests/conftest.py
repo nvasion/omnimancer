@@ -647,3 +647,12 @@ def generate_model_list(provider_count: int = 2) -> List[ModelInfo]:
             )
 
     return models
+
+
+@pytest.fixture(autouse=True)
+def _skills_off_by_default(monkeypatch):
+    """Keep prompt-building tests from scanning the real home directory.
+
+    Skills tests opt back in with ``monkeypatch.delenv("OMNIMANCER_SKILLS")``.
+    """
+    monkeypatch.setenv("OMNIMANCER_SKILLS", "0")
