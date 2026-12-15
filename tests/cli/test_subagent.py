@@ -386,3 +386,87 @@ class TestSubAgentsCommand:
                 )
             )
         d.console.print.assert_called()
+
+
+class TestSubAgentSkills:
+    @pytest.fixture(autouse=True)
+    def _isolate(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        monkeypatch.delenv("OMNIMANCER_SKILLS", raising=False)
+        monkeypatch.delenv("OMNIMANCER_SKILLS_CLAUDE", raising=False)
+        monkeypatch.delenv("OMNIMANCER_SKILLS_BYTES", raising=False)
+        home = tmp_path / "home"
+        cwd = tmp_path / "proj"
+        home.mkdir()
+        cwd.mkdir()
+        (cwd / ".git").mkdir()
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: cwd))
+        d = home / ".omnimancer" / "skills" / "demo"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            "---\nname: demo\ndescription: does a demo thing\n---\nBODY\n",
+            encoding="utf-8",
+        )
+        # The fake engine is a MagicMock, whose read check always passes.
+        monkeypatch.setattr(
+            "omnimancer.cli.subagent.readable_check_for", lambda engine: lambda p: True
+        )
+
+    def _provider(self):
+        provider = MagicMock()
+        provider.model = "base"
+        provider.send_message_with_tools = AsyncMock(
+            return_value=_response(content="done")
+        )
+        return provider
+
+    @pytest.mark.asyncio
+    async def test_subagent_with_skill_tool_gets_listing(self):
+        provider = self._provider()
+        tools = TOOLS + [ToolDefinition(name="Skill", description="", parameters={})]
+        runner = SubAgentRunner(_engine(provider))
+        with patch(
+            "omnimancer.cli.subagent.ToolHandler",
+            return_value=_fake_tool_handler(tools),
+        ):
+            await runner.run(
+                SubAgentDefinition(name="x", prompt="BE BRIEF", tools=None), "the task"
+            )
+        first = provider.send_message_with_tools.call_args[0][0]
+        assert "- demo: " in first
+        assert first.startswith("BE BRIEF\n\n")
+        assert first.endswith("\n\nthe task")
+
+    @pytest.mark.asyncio
+    async def test_subagent_listing_without_prompt_has_no_leading_blank(self):
+        provider = self._provider()
+        tools = TOOLS + [ToolDefinition(name="Skill", description="", parameters={})]
+        runner = SubAgentRunner(_engine(provider))
+        with patch(
+            "omnimancer.cli.subagent.ToolHandler",
+            return_value=_fake_tool_handler(tools),
+        ):
+            await runner.run(SubAgentDefinition(name="x", tools=None), "the task")
+        first = provider.send_message_with_tools.call_args[0][0]
+        assert first == first.lstrip()
+        assert "- demo: " in first
+        assert first.endswith("\n\nthe task")
+
+    @pytest.mark.asyncio
+    async def test_subagent_without_skill_tool_has_no_listing(self):
+        provider = self._provider()
+        tools = TOOLS + [ToolDefinition(name="Skill", description="", parameters={})]
+        runner = SubAgentRunner(_engine(provider))
+        with patch(
+            "omnimancer.cli.subagent.ToolHandler",
+            return_value=_fake_tool_handler(tools),
+        ):
+            await runner.run(
+                SubAgentDefinition(name="x", prompt="P", tools=["Read"]), "the task"
+            )
+        args = provider.send_message_with_tools.call_args[0]
+        assert "- demo: " not in args[0]
+        assert args[0] == "P\n\nthe task"
+        assert [t.name for t in args[2]] == ["Read"]
