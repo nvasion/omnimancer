@@ -6,12 +6,13 @@ frontmatter keys are deliberately ignored: a skill never pre-approves anything.
 """
 
 import codecs
+import json
 import logging
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Set, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Union
 
 import yaml
 
@@ -204,6 +205,8 @@ def discover_skills(
             seen_roots.add(key)
             for item in _scan_root(root, source):
                 _add(catalog, item)
+        if claude_sources_enabled():
+            _discover_plugin_skills(catalog, cwd, home)
     except Exception as e:  # discovery must never break the caller
         logger.debug("skill discovery failed: %s", e)
         catalog.problems.append(SkillProblem("<discovery>", str(e)))
@@ -218,3 +221,119 @@ def _add(catalog: SkillCatalog, item: Union[Skill, SkillProblem]) -> None:
         catalog.shadowed.append(item)
     else:
         catalog.skills.append(item)
+
+
+def _project_root(cwd: Path) -> Path:
+    """Git root found by walking up from cwd; cwd itself when there is none."""
+    current = cwd
+    while True:
+        try:
+            if (current / ".git").exists():
+                return current
+        except OSError:
+            return cwd
+        if current.parent == current:
+            return cwd
+        current = current.parent
+
+
+def _read_json(path: Path, catalog: SkillCatalog) -> Optional[Dict[str, Any]]:
+    """Parse a JSON object file. Absent file is None; other failures are problems."""
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        catalog.problems.append(SkillProblem(str(path), f"cannot read JSON: {e}"))
+        return None
+    if not isinstance(data, dict):
+        catalog.problems.append(SkillProblem(str(path), "JSON is not an object"))
+        return None
+    return data
+
+
+def _same_path(a: str, b: Path) -> bool:
+    try:
+        return Path(a).resolve() == b.resolve()
+    except (OSError, ValueError):
+        return False
+
+
+def _pick_install_path(entries: Any, project_root: Path) -> Optional[Path]:
+    """Prefer an install scoped to this project, else an unscoped (user) one."""
+    if not isinstance(entries, list):
+        return None
+    fallback: Optional[Path] = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        install = entry.get("installPath")
+        if not isinstance(install, str) or not install:
+            continue
+        project = entry.get("projectPath")
+        if project is None:
+            if fallback is None:
+                fallback = Path(install)
+        elif isinstance(project, str) and _same_path(project, project_root):
+            return Path(install)
+    return fallback
+
+
+def _discover_plugin_skills(catalog: SkillCatalog, cwd: Path, home: Path) -> None:
+    """Add skills from enabled, installed Claude Code plugins.
+
+    Only ``<installPath>/skills/*/SKILL.md`` is scanned; the plugin cache is
+    never globbed. ``enabledPlugins`` merges user settings, then project
+    ``settings.json``, then project ``settings.local.json`` (later wins).
+    """
+    root = _project_root(cwd)
+    enabled: Dict[str, Any] = {}
+    for path in (
+        home / ".claude" / "settings.json",
+        root / ".claude" / "settings.json",
+        root / ".claude" / "settings.local.json",
+    ):
+        settings = _read_json(path, catalog)
+        plugins = settings.get("enabledPlugins") if settings else None
+        if isinstance(plugins, dict):
+            enabled.update(plugins)
+    keys = sorted(k for k, v in enabled.items() if v is True)
+    if not keys:
+        return
+
+    installed = _read_json(
+        home / ".claude" / "plugins" / "installed_plugins.json", catalog
+    )
+    table = installed.get("plugins") if installed else None
+    if not isinstance(table, dict):
+        return
+
+    for key in keys:
+        install = _pick_install_path(table.get(key), root)
+        if install is None:
+            continue
+        prefix = key.split("@", 1)[0] + ":"
+        found = []
+        skills_dir = install / "skills"
+        try:
+            children = (
+                sorted(p for p in skills_dir.iterdir() if not p.name.startswith("."))
+                if skills_dir.is_dir()
+                else []
+            )
+        except OSError as e:
+            catalog.problems.append(SkillProblem(str(skills_dir), f"cannot scan: {e}"))
+            continue
+        for child in children:
+            skill_file = child / SKILL_FILE
+            try:
+                if not skill_file.is_file():
+                    continue
+            except OSError:
+                continue
+            found.append(
+                _parse_skill_file(skill_file, f"plugin:{key}", prefix, install)
+            )
+        found.sort(key=lambda r: r.name if isinstance(r, Skill) else "")
+        for item in found:
+            _add(catalog, item)
