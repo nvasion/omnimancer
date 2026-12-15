@@ -101,7 +101,7 @@ The fork is `engine.provider_supports_tools()`, and it does different jobs on th
 - **Headless (`cli/headless.py`)**: always uses native tool calling. The check only changes the system-prompt text. There is no marker fallback, so markers from a non-tool provider render as dead text. The cap is `MAX_TOOL_ITERATIONS=25`, resolved as `--max-iterations`, then the `OMNIMANCER_MAX_ITERATIONS` env var, then the default.
 - `headless.py` reimplements the agent loop, so loop changes usually land in both `interface.py` and `headless.py`.
 
-**Native path** (`cli/tool_handler.py`): `CODING_AGENT_TOOLS` in `core/agent/tool_definitions.py` deliberately mirror Claude Code's names and schemas: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`, plus `Skill`. `Edit` is synthesized client-side (read, unique-match replace, write). `Glob` and `Grep` shell out to real `find` and `grep -rE` with directory pruning, and an empty match returns "No X found" text so the repeat tracker does not kill the turn. `RepeatedCallTracker` lets an identical call run twice, nudges at 3, and aborts the turn at 5. Results are truncated head-plus-tail at 16k characters. `AUTO_APPROVED_TOOLS` is Read, Glob, Grep, WebFetch, Skill.
+**Native path** (`cli/tool_handler.py`): `CODING_AGENT_TOOLS` in `core/agent/tool_definitions.py` deliberately mirror Claude Code's names and schemas: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`. `Skill` is deliberately a separate `SKILL_TOOL`, appended by `ToolHandler.get_tool_definitions()` only while skills are enabled; keep it out of `CODING_AGENT_TOOLS`, because H2L hands that list to its planner and workers. `Edit` is synthesized client-side (read, unique-match replace, write). `Glob` and `Grep` shell out to real `find` and `grep -rE` with directory pruning, and an empty match returns "No X found" text so the repeat tracker does not kill the turn. `RepeatedCallTracker` lets an identical call run twice, nudges at 3, and aborts the turn at 5. Results are truncated head-plus-tail at 16k characters. `AUTO_APPROVED_TOOLS` is Read, Glob, Grep, WebFetch, Skill.
 
 **Marker path** (`cli/agent_loop.py`): regex operation markers for providers without tool calling (cohere, ollama, perplexity, claude-code). `[COMMAND_EXEC]` carries AI-self-reported `read-only` or `modifies-system` metadata; the independent re-check is SecurityManager downstream. Web markers have an SSRF guard that blocks private, loopback, and metadata IPs, with a 10k response cap. The outer loop ends on a substring match against done-indicators, which also matches inside words like "incomplete".
 
@@ -275,7 +275,7 @@ Authoring rules that follow from this: use inline code and lists, NEVER fenced c
 
 ## Agent Mode Capabilities
 
-When agent mode is on (`/agent on`), tool-capable providers call native tools: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`, plus MCP tools and subagents.
+When agent mode is on (`/agent on`), tool-capable providers call native tools: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`, `Skill` (while skills are enabled), plus MCP tools and subagents.
 
 Providers without tool calling use operation markers, in the interactive REPL only:
 

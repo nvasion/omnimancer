@@ -97,11 +97,13 @@ Every agent-facing change must work on both paths. The fork is
 
 - **Native path** — `cli/tool_handler.py`: `CODING_AGENT_TOOLS` (`core/agent/tool_definitions.py`)
   deliberately mirrors Claude Code's names/schemas (Read, Write, Edit, Bash, Glob, Grep,
-  WebFetch). `Edit` is synthesized client-side (read → unique-match replace → write);
+  WebFetch). `Skill` is a separate `SKILL_TOOL`, appended by `ToolHandler.get_tool_definitions()`
+  only while skills are enabled; it stays out of `CODING_AGENT_TOOLS` because H2L hands that
+  list to its planner and workers. `Edit` is synthesized client-side (read → unique-match replace → write);
   `Glob`/`Grep` become real `find`/`grep -rE` shell-outs with dir pruning; empty matches
   return "No X found" text (grep exit 1 = success) so the repeat tracker doesn't kill the
   turn. `RepeatedCallTracker`: identical call runs twice, nudges at 3, aborts the turn at 5.
-  Results truncated head+tail at 16k chars. `AUTO_APPROVED_TOOLS = {Read, Glob, Grep, WebFetch}`.
+  Results truncated head+tail at 16k chars. `AUTO_APPROVED_TOOLS = {Read, Glob, Grep, WebFetch, Skill}`.
 - **Marker path** — `cli/agent_loop.py` (`AgentLoopMixin`): regex markers `[FILE_WRITE:…]`,
   `[FILE_READ:…]`, `[FIND:…]`, `[SEARCH:…]`, `[LOCATE:…]`, `[SAFE_EXEC]…[/SAFE_EXEC]`
   (fixed safe-command allowlist), `[COMMAND_EXEC]` (with `<!--read-only|modifies-system-->`
