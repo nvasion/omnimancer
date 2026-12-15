@@ -120,6 +120,17 @@ _OPERATION_PATTERNS = [
     r"\[SKILL:[a-z0-9_:-]+(?:\s+[^\]]*)?\]",
 ]
 
+# The original message is already in conversation history; continuations only
+# need a reminder. A /skills body can be 64k, so cap what is re-sent each turn.
+_TASK_REMINDER_MAX_CHARS = 1_000
+_TASK_REMINDER_EXCERPT_CHARS = 500
+
+
+def _task_reminder(original_message: str) -> str:
+    if len(original_message) <= _TASK_REMINDER_MAX_CHARS:
+        return original_message
+    return original_message[:_TASK_REMINDER_EXCERPT_CHARS] + " […]"
+
 
 class AgentLoopMixin:
     """Mixin providing marker-based agent workflow execution.
@@ -296,7 +307,7 @@ class AgentLoopMixin:
                 " Here are the results:\n\n"
                 f"{executed_response}\n\n"
                 "What should I do next to complete"
-                f" the task: {original_message}"
+                f" the task: {_task_reminder(original_message)}"
             )
 
             try:
