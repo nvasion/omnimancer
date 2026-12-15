@@ -213,3 +213,64 @@ def test_claude_env_toggle_keeps_omnimancer_sources(tmp_path, monkeypatch):
 def _clean_env(monkeypatch):
     monkeypatch.delenv("OMNIMANCER_SKILLS", raising=False)
     monkeypatch.delenv("OMNIMANCER_SKILLS_CLAUDE", raising=False)
+
+
+# --- read-gate filter -------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from omnimancer.core.security.permission_controller import (  # noqa: E402
+    PermissionController,
+)
+from omnimancer.core.skills import readable_check_for  # noqa: E402
+
+BLOCKED = "path matches a protected name pattern; rename or move the skill"
+
+
+def test_sensitive_path_skill_hidden_and_reported(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    f = _skill(home, ".claude/skills/api-key-setup", _front("api-key-setup"))
+    cat = discover_skills(cwd=cwd, home=home, path_readable=readable_check_for(None))
+    assert "api-key-setup" not in [s.name for s in cat.skills]
+    assert any(p.location == str(f) and p.reason == BLOCKED for p in cat.problems)
+
+
+def test_full_trust_controller_shows_sensitive_skill(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    _skill(home, ".claude/skills/api-key-setup", _front("api-key-setup"))
+    controller = PermissionController()
+    controller.full_trust = True
+    engine = SimpleNamespace(
+        file_system=SimpleNamespace(security=SimpleNamespace(permissions=controller))
+    )
+    cat = discover_skills(cwd=cwd, home=home, path_readable=readable_check_for(engine))
+    assert "api-key-setup" in [s.name for s in cat.skills]
+
+
+def test_no_check_when_path_readable_is_none(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    _skill(home, ".claude/skills/api-key-setup", _front("api-key-setup"))
+    cat = discover_skills(cwd=cwd, home=home)
+    assert "api-key-setup" in [s.name for s in cat.skills]
+
+
+def test_blocked_skill_does_not_shadow_readable_one(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    # Same frontmatter name; the higher-precedence dir name is sensitive.
+    _skill(repo, ".omnimancer/skills/api-key-x", _front("dup"))
+    _skill(home, ".omnimancer/skills/ok", _front("dup"))
+    cat = discover_skills(cwd=cwd, home=home, path_readable=readable_check_for(None))
+    assert [s.skill_dir.name for s in cat.skills] == ["ok"]
+    assert cat.shadowed == []
+
+
+def test_raising_check_hides_skill_without_propagating(tmp_path):
+    home, repo, cwd = _fx(tmp_path)
+    f = _skill(home, ".claude/skills/a", _front("a"))
+
+    def boom(p):
+        raise RuntimeError("nope")
+
+    cat = discover_skills(cwd=cwd, home=home, path_readable=boom)
+    assert cat.skills == []
+    assert any(p.location == str(f) for p in cat.problems)

@@ -173,8 +173,9 @@ def discover_skills(
 ) -> SkillCatalog:
     """Discover skills from the Omnimancer and Claude Code folders.
 
-    ``path_readable`` is accepted for the read-check filter added later and is
-    not applied yet. Never raises.
+    When ``path_readable`` is given, a skill whose SKILL.md it refuses becomes
+    a problem instead of a skill. The filter runs before the shadow step, so a
+    hidden skill never shadows a readable one of the same name. Never raises.
     """
     catalog = SkillCatalog()
     if not skills_enabled():
@@ -204,16 +205,49 @@ def discover_skills(
                 continue
             seen_roots.add(key)
             for item in _scan_root(root, source):
-                _add(catalog, item)
+                _add(catalog, item, path_readable)
         if claude_sources_enabled():
-            _discover_plugin_skills(catalog, cwd, home)
+            _discover_plugin_skills(catalog, cwd, home, path_readable)
     except Exception as e:  # discovery must never break the caller
         logger.debug("skill discovery failed: %s", e)
         catalog.problems.append(SkillProblem("<discovery>", str(e)))
     return catalog
 
 
-def _add(catalog: SkillCatalog, item: Union[Skill, SkillProblem]) -> None:
+BLOCKED_REASON = "path matches a protected name pattern; rename or move the skill"
+
+
+def readable_check_for(agent_engine: Any) -> Callable[[Path], bool]:
+    """Build a read-gate predicate from the engine's live PermissionController.
+
+    Falls back to a fresh controller when the engine (or any attribute on the
+    path to its controller) is missing. Gains no skill exception.
+    """
+    controller = None
+    try:
+        controller = agent_engine.file_system.security.permissions
+    except AttributeError:
+        pass
+    if controller is None:
+        from .security.permission_controller import PermissionController
+
+        controller = PermissionController()
+    return lambda p: bool(controller.validate_path_access(str(p), "read"))
+
+
+def _add(
+    catalog: SkillCatalog,
+    item: Union[Skill, SkillProblem],
+    path_readable: Optional[Callable[[Path], bool]] = None,
+) -> None:
+    if isinstance(item, Skill) and path_readable is not None:
+        try:
+            readable = path_readable(item.skill_file)
+        except Exception as e:
+            logger.debug("skill read check failed for %s: %s", item.skill_file, e)
+            readable = False
+        if not readable:
+            item = SkillProblem(str(item.skill_file), BLOCKED_REASON)
     if isinstance(item, SkillProblem):
         logger.debug("skill problem at %s: %s", item.location, item.reason)
         catalog.problems.append(item)
@@ -279,7 +313,12 @@ def _pick_install_path(entries: Any, project_root: Path) -> Optional[Path]:
     return fallback
 
 
-def _discover_plugin_skills(catalog: SkillCatalog, cwd: Path, home: Path) -> None:
+def _discover_plugin_skills(
+    catalog: SkillCatalog,
+    cwd: Path,
+    home: Path,
+    path_readable: Optional[Callable[[Path], bool]] = None,
+) -> None:
     """Add skills from enabled, installed Claude Code plugins.
 
     Only ``<installPath>/skills/*/SKILL.md`` is scanned; the plugin cache is
@@ -336,4 +375,4 @@ def _discover_plugin_skills(catalog: SkillCatalog, cwd: Path, home: Path) -> Non
             )
         found.sort(key=lambda r: r.name if isinstance(r, Skill) else "")
         for item in found:
-            _add(catalog, item)
+            _add(catalog, item, path_readable)
