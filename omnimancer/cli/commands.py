@@ -66,6 +66,7 @@ class SlashCommand(Enum):
     SUBAGENTS = "/subagents"
     FALLBACK = "/fallback"
     H2L = "/h2l"
+    SKILLS = "/skills"
 
     @classmethod
     def from_string(cls, command_str: str) -> Optional["SlashCommand"]:

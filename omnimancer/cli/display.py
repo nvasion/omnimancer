@@ -118,6 +118,7 @@ Provider & Model Management:
 
 Agent Management:
 /agent     - Manage agent mode (on/off/status)
+/skills    - List skills, or load one: /skills <name> [args]
 /accept    - Session approval mode: /accept [edits|all|off]
              (Shift+Tab at the prompt cycles it)
 
@@ -251,6 +252,12 @@ Tips:
                 "Usage:\n"
                 "  /subagents                     list configured subagents\n"
                 "  /subagents run <name> <task>   run a subagent on a task"
+            ),
+            "skills": (
+                "List discovered skills, or load one into the conversation.\n\n"
+                "Usage:\n"
+                "  /skills                  list skills, shadowed skills, problems\n"
+                "  /skills <name> [args]    load a skill and submit it as a message"
             ),
             "h2l": (
                 "High-to-low: the high model plans and judges, low models "
