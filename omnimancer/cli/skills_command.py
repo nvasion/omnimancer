@@ -42,7 +42,11 @@ async def handle_skills_command(cli: Any, command: Command) -> None:
         return
     result = await load_skill(args[0], " ".join(args[1:]), agent_engine, "user")
     if result.success:
-        await cli._handle_chat_message(Command.create_chat_message(result.content))
+        submission = Command.create_chat_message(result.content)
+        # Skill text may come from untrusted project or plugin files: an
+        # @path inside it must not inject files outside the operation gate.
+        submission.parameters["skip_file_mentions"] = True
+        await cli._handle_chat_message(submission)
     else:
         cli._show_error(result.error)
 

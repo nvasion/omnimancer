@@ -962,7 +962,14 @@ class CommandLineInterface(
 
         from .file_mentions import expand_file_mentions
 
-        message_content, mentions = expand_file_mentions(effective_content, Path.cwd())
+        if command.parameters.get("skip_file_mentions"):
+            # Text the user did not type (a loaded skill): no @file injection.
+            message_content = effective_content
+            mentions = []  # type: ignore[var-annotated]
+        else:
+            message_content, mentions = expand_file_mentions(
+                effective_content, Path.cwd()
+            )
         for mention in mentions:
             if mention.injected:
                 self.console.print(f"[dim]  @{mention.path} injected[/dim]")

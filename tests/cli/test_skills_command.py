@@ -135,3 +135,60 @@ async def test_disabled_prints_one_line(monkeypatch):
     assert "OMNIMANCER_SKILLS" in cli.buf.getvalue()
     await handle_skills_command(cli, slash("/skills demo"))
     assert len(cli.errors) == 1 and "OMNIMANCER_SKILLS" in cli.errors[0]
+
+
+async def test_invoke_marks_submission_to_skip_file_mentions():
+    cli = make_cli()
+    result = SkillLoadResult(True, "see @.env", None, skill("demo"))
+    with patch(
+        "omnimancer.cli.skills_command.load_skill",
+        new=AsyncMock(return_value=result),
+    ):
+        await handle_skills_command(cli, slash("/skills demo"))
+    sent = cli._handle_chat_message.await_args.args[0]
+    assert sent.parameters["skip_file_mentions"] is True
+
+
+def make_turn_cli():
+    """A CommandLineInterface with just enough wiring for one chat turn."""
+    from unittest.mock import MagicMock
+
+    from omnimancer.cli.interface import CommandLineInterface
+
+    cli = CommandLineInterface.__new__(CommandLineInterface)
+    cli.console = Console(file=StringIO(), width=200)
+    cli._show_user_message = lambda content: None
+    cli._show_error = lambda message: None
+    cli.agent_manager = None
+    cli.progress_indicator = MagicMock()
+    cli.signal_handler = MagicMock()
+
+    async def run(operation, **kwargs):
+        await operation()
+
+    cli.cancellation_handler = SimpleNamespace(start_cancellable_operation=run)
+    provider = MagicMock()
+    provider.supports_streaming.return_value = False
+    cli.engine = MagicMock()
+    cli.engine.current_provider = provider
+    cli.engine.config_manager.get_config.return_value = MagicMock()
+    cli.engine.send_message = AsyncMock(
+        return_value=SimpleNamespace(is_success=False, error="stop")
+    )
+    return cli
+
+
+@pytest.mark.parametrize("skip, expect_injected", [(True, False), (False, True)])
+async def test_turn_expands_file_mentions_unless_skipped(
+    tmp_path, monkeypatch, skip, expect_injected
+):
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
+    cli = make_turn_cli()
+    command = Command.create_chat_message("please read @secret.txt")
+    if skip:
+        command.parameters["skip_file_mentions"] = True
+    await cli._handle_chat_message_turn(command)
+    sent = cli.engine.send_message.await_args.args[0]
+    assert ("TOPSECRET" in sent) is expect_injected
+    assert "@secret.txt" in sent
