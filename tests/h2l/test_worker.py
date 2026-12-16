@@ -3,12 +3,13 @@
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from omnimancer.core.agent.status_core import EventType
-from omnimancer.core.models import ChatResponse, ToolCall, ToolResult
+from omnimancer.core.models import ChatResponse, ToolCall, ToolDefinition, ToolResult
 from omnimancer.events import emitter as fleet_events
 from omnimancer.h2l.judge import Judge
 from omnimancer.h2l.models import H2LModelRef, Story
@@ -117,6 +118,64 @@ class TestWorkerRunner:
         )
         tools = provider.send_message_with_tools.call_args[0][2]
         assert sorted(t.name for t in tools) == ["Edit", "Read"]
+
+    def _mcp_runner(self, tmp_path, th):
+        tool = ToolDefinition(
+            name="generate_image",
+            description="Generate an image",
+            parameters={"type": "object", "properties": {}},
+            server_name="gemini-image",
+        )
+        client = SimpleNamespace(
+            server_name="gemini-image",
+            is_connected=True,
+            tools={tool.name: tool},
+        )
+        agent_engine = MagicMock()
+        agent_engine.mcp_manager = SimpleNamespace(clients={"gemini-image": client})
+        runner = WorkerRunner(agent_engine, cwd=tmp_path)
+        runner._tool_handler_factory = lambda engine: th
+        return runner
+
+    async def test_mcp_tool_in_worker_tools_is_offered_and_dispatched(self, tmp_path):
+        call = ToolCall(name="generate_image", arguments={"prompt": "dino"})
+        provider = _provider([_resp(tool_calls=[call]), _resp("done")])
+        th = _tool_handler()
+        runner = self._mcp_runner(tmp_path, th)
+        await runner.run(
+            _story(tmp_path, files=[]),
+            REF,
+            provider,
+            worker_tools=["Edit", "generate_image"],
+            allow_read=False,
+            max_iterations=5,
+            run_id="r",
+        )
+        tools = provider.send_message_with_tools.call_args_list[0][0][2]
+        assert sorted(t.name for t in tools) == ["Edit", "generate_image"]
+        th.execute_tool_call.assert_awaited_once_with(call)
+
+    async def test_mcp_tool_not_in_worker_tools_is_withheld_and_refused(self, tmp_path):
+        call = ToolCall(name="generate_image", arguments={"prompt": "dino"})
+        provider = _provider([_resp(tool_calls=[call]), _resp("done")])
+        th = _tool_handler()
+        runner = self._mcp_runner(tmp_path, th)
+        report = await runner.run(
+            _story(tmp_path),
+            REF,
+            provider,
+            worker_tools=["Edit"],
+            allow_read=False,
+            max_iterations=5,
+            run_id="r",
+        )
+        tools = provider.send_message_with_tools.call_args_list[0][0][2]
+        assert [t.name for t in tools] == ["Edit"]
+        th.execute_tool_call.assert_not_awaited()
+        assert (
+            report.tool_log[0].error
+            == "H2L: tool generate_image not permitted for this story"
+        )
 
     async def test_hallucinated_tool_refused_before_gate(self, tmp_path):
         provider = _provider(

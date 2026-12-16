@@ -1681,7 +1681,7 @@ Examples:
             from .agent_engine import AgentEngine
 
             self.agent_engine = AgentEngine(  # type: ignore[assignment]
-                self.config_manager
+                self.config_manager, mcp_manager=self.mcp_manager
             )
             logger.info("Agent engine initialized successfully")
         except Exception as e:

@@ -888,6 +888,14 @@ async def run_headless(
     engine = CoreEngine(config_manager)
     await engine.initialize_providers()
 
+    # Configured MCP servers stay connected for the whole run so their tools
+    # are offered to the model. A server that fails to start costs only its
+    # tools, never the run.
+    try:
+        await engine.initialize_mcp()
+    except Exception as exc:
+        logger.warning(f"MCP servers unavailable for this run: {exc}")
+
     fmt = OutputFormat(output_format)
     runner = HeadlessRunner(
         engine=engine,
@@ -900,4 +908,7 @@ async def run_headless(
         resume_session_id=resume,
         h2l=h2l,
     )
-    return await runner.run(prompt)
+    try:
+        return await runner.run(prompt)
+    finally:
+        await engine.shutdown_mcp()

@@ -1179,3 +1179,75 @@ class TestMaxIterationsEnv:
                 engine=MagicMock(), output_format=OutputFormat.TEXT, no_approval=True
             )
             assert runner._max_iterations == MAX_TOOL_ITERATIONS
+
+
+class TestHeadlessMcpLifecycle:
+    """omn -p connects configured MCP servers for the run, then closes them."""
+
+    def _patch(self, monkeypatch, tmp_path, events, mcp_up=None, run=None):
+        import omnimancer.cli.headless as headless
+        import omnimancer.core.engine as engine_module
+        from omnimancer.core.config_manager import ConfigManager
+
+        config_manager = ConfigManager(str(tmp_path / "config.json"))
+        config = config_manager.get_config()
+        config.storage_path = str(tmp_path)
+        config_manager.save_config(config)
+
+        class FakeCoreEngine:
+            def __init__(self, config_manager):
+                self.config_manager = config_manager
+
+            async def initialize_providers(self):
+                events.append("providers")
+
+            async def initialize_mcp(self):
+                events.append("mcp_up")
+                if mcp_up:
+                    mcp_up()
+
+            async def shutdown_mcp(self):
+                events.append("mcp_down")
+
+        async def fake_run(self, prompt):
+            events.append("run")
+            if run:
+                run()
+            return 0
+
+        monkeypatch.setattr(engine_module, "CoreEngine", FakeCoreEngine)
+        monkeypatch.setattr(headless.HeadlessRunner, "run", fake_run)
+        return headless, str(tmp_path / "config.json")
+
+    @pytest.mark.asyncio
+    async def test_mcp_connected_before_run_and_closed_after(
+        self, monkeypatch, tmp_path
+    ):
+        events = []
+        headless, path = self._patch(monkeypatch, tmp_path, events)
+
+        assert await headless.run_headless("hi", config_path=path) == 0
+        assert events == ["providers", "mcp_up", "run", "mcp_down"]
+
+    @pytest.mark.asyncio
+    async def test_mcp_failure_does_not_abort_the_run(self, monkeypatch, tmp_path):
+        def boom():
+            raise RuntimeError("server crashed")
+
+        events = []
+        headless, path = self._patch(monkeypatch, tmp_path, events, mcp_up=boom)
+
+        assert await headless.run_headless("hi", config_path=path) == 0
+        assert events == ["providers", "mcp_up", "run", "mcp_down"]
+
+    @pytest.mark.asyncio
+    async def test_mcp_closed_even_when_run_raises(self, monkeypatch, tmp_path):
+        def boom():
+            raise RuntimeError("run failed")
+
+        events = []
+        headless, path = self._patch(monkeypatch, tmp_path, events, run=boom)
+
+        with pytest.raises(RuntimeError):
+            await headless.run_headless("hi", config_path=path)
+        assert events[-1] == "mcp_down"

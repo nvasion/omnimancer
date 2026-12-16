@@ -17,12 +17,7 @@ from ..utils.errors import SecurityError
 from .agent.types import Operation, OperationResult, OperationType
 from .engine import CoreEngine
 from .fallback_manager import EnhancedProviderFallback
-from .mcp_integration_layer import (
-    EnhancedMCPIntegrator,
-    ExecutionPriority,
-    ToolCapability,
-    ToolExecutionContext,
-)
+from .mcp_integration_layer import EnhancedMCPIntegrator, ToolCapability
 from .security.approval_workflow import ApprovalWorkflow
 
 logger = logging.getLogger(__name__)
@@ -529,6 +524,9 @@ class WebClient(BaseManager):
 class MCPIntegrator(BaseManager):
     """Enhanced MCP integrator with capability matching and context awareness."""
 
+    #: Seconds a tool call may run when mcp.max_tool_execution_time is unset.
+    DEFAULT_TOOL_TIMEOUT = 300.0
+
     def __init__(self, mcp_manager: Optional[Any] = None) -> None:
         super().__init__()
         self.mcp_manager = mcp_manager
@@ -552,23 +550,9 @@ class MCPIntegrator(BaseManager):
         if not self.mcp_manager:
             return OperationResult(success=False, error="MCP manager not available")
 
-        # Ensure integrator is initialized
-        if not self._initialized:
-            await self.initialize()
-
         tool_name = operation.data["tool_name"]
         arguments = operation.data.get("arguments", {})
-
-        # Create execution context
-        context = ToolExecutionContext(
-            session_id=operation.data.get("session_id"),
-            task_context=operation.data.get("task_context"),
-            execution_priority=ExecutionPriority.NORMAL,
-            timeout_seconds=operation.data.get("timeout", 30.0),
-            metadata=operation.data.get("metadata", {}),
-        )
-
-        return await self._call_tool_enhanced(tool_name, arguments, context)
+        return await self._call_tool(tool_name, arguments)
 
     async def preview_operation(self, operation: Operation) -> str:
         """Generate enhanced preview of MCP tool call."""
@@ -586,39 +570,6 @@ class MCPIntegrator(BaseManager):
         # Fallback preview
         arg_summary = f" with {len(arguments)} arguments" if arguments else ""
         return f"Call MCP tool: {tool_name}{arg_summary}"
-
-    async def _call_tool_enhanced(
-        self,
-        tool_name: str,
-        arguments: Dict[str, Any],
-        context: ToolExecutionContext,
-    ) -> OperationResult:
-        """Call MCP tool using enhanced integrator with fallback to basic method."""
-        # For tests and when enhanced integrator is problematic,
-        # fallback to basic method
-        if not self.mcp_manager or hasattr(self.mcp_manager, "_mock_name"):
-            return await self._call_tool(tool_name, arguments)
-
-        try:
-            result = await self.enhanced_integrator.execute_tool_with_context(
-                tool_name, arguments, context
-            )
-
-            return OperationResult(
-                success=result.success,
-                data=result.data,
-                error=result.error,
-                rollback_data={
-                    "execution_time": result.execution_time,
-                    "server_name": result.server_name,
-                    "attempt_count": result.attempt_count,
-                    "metadata": result.metadata,
-                },
-            )
-
-        except Exception:
-            # Fallback to basic method for backward compatibility
-            return await self._call_tool(tool_name, arguments)
 
     async def discover_tools(self, force_refresh: bool = False) -> Dict[str, Any]:
         """Discover available MCP tools."""
@@ -657,24 +608,45 @@ class MCPIntegrator(BaseManager):
     async def _call_tool(
         self, tool_name: str, arguments: Dict[str, Any]
     ) -> OperationResult:
-        """
-        Call MCP tool for backward compatibility with tests.
+        """Run one MCP tool call on the live connection.
+
+        One attempt only, bounded by ``mcp.max_tool_execution_time``: a tool
+        call can have side effects (writing files, paid generation), so it is
+        never re-run or answered from a cache here.
 
         Args:
             tool_name: Name of the tool to call
             arguments: Arguments to pass to the tool
 
         Returns:
-            OperationResult with tool execution results
+            OperationResult carrying the tool's text output, or its error
         """
         if not self.mcp_manager:
             return OperationResult(success=False, error="MCP manager not available")
 
-        # Simple implementation for backward compatibility
-        return OperationResult(
-            success=True,
-            data=f"Called tool {tool_name} with arguments {arguments}",
-        )
+        mcp_config = getattr(self.mcp_manager, "mcp_config", None)
+        timeout = getattr(mcp_config, "max_tool_execution_time", None)
+        if not isinstance(timeout, (int, float)) or timeout <= 0:
+            timeout = self.DEFAULT_TOOL_TIMEOUT
+
+        try:
+            result = await asyncio.wait_for(
+                self.mcp_manager.execute_tool(tool_name, arguments),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            return OperationResult(
+                success=False,
+                error=f"MCP tool '{tool_name}' timed out after {timeout}s",
+            )
+        except Exception as e:
+            return OperationResult(
+                success=False, error=f"MCP tool '{tool_name}' failed: {e}"
+            )
+
+        if result.error:
+            return OperationResult(success=False, error=result.error)
+        return OperationResult(success=True, data=result.content)
 
     async def health_check(self) -> Dict[str, Any]:
         """Perform health check on MCP integration."""
