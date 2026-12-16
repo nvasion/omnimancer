@@ -268,7 +268,10 @@ no `submit_plan` by then → `stop_cause: "plan_failed"`, exit 1, no worker star
 - `ChatContext` seeded with `WORKER_SYSTEM` plus the story as SYSTEM; every assistant and
   tool turn appended, native tool history when the provider supports it (same branch as
   both existing loops).
-- Tool definitions: `worker_tools` + `Read` when `allow_worker_read`. Enforcement at
+- Tool definitions: `worker_tools` + `Read` when `allow_worker_read`. `worker_tools` may
+  also name tools of connected MCP servers (opt-in by name; an escalated high model keeps
+  them). The planner is told about those tools but never offered them, and a story that
+  uses one proves its effect in `verify`, since it does not show in the diff. Enforcement at
   execution: a call to any tool not in the set, or a `Read` of a path not in
   `story.files`, returns `ToolResult(error="H2L: tool X not permitted for this story")`
   and is never dispatched.

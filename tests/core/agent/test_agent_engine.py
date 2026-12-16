@@ -27,6 +27,7 @@ from omnimancer.core.agent_engine import (
     WebClient,
 )
 from omnimancer.core.config_manager import ConfigManager
+from omnimancer.core.models import PermissionRule, ToolResult
 from omnimancer.utils.errors import SecurityError
 
 
@@ -553,12 +554,69 @@ class TestMCPIntegrator:
         assert "MCP manager not available" in result.error
 
     @pytest.mark.asyncio
-    async def test_call_tool(self, mcp_integrator):
-        """Test MCP tool calling."""
+    async def test_call_tool_calls_the_real_tool(self, mcp_integrator, mcp_manager):
+        """The tool actually runs; its output is the result."""
+        mcp_manager.execute_tool = AsyncMock(
+            return_value=ToolResult(content="Saved image to /x.png")
+        )
+
         result = await mcp_integrator._call_tool("test_tool", {"param": "value"})
 
         assert result.success is True
-        assert "Called tool test_tool" in result.data
+        assert result.data == "Saved image to /x.png"
+        mcp_manager.execute_tool.assert_awaited_once_with(
+            "test_tool", {"param": "value"}
+        )
+
+    @pytest.mark.asyncio
+    async def test_call_tool_reports_tool_error_as_failure(
+        self, mcp_integrator, mcp_manager
+    ):
+        mcp_manager.execute_tool = AsyncMock(
+            return_value=ToolResult(content="", error="quota exceeded")
+        )
+
+        result = await mcp_integrator._call_tool("test_tool", {})
+
+        assert result.success is False
+        assert "quota exceeded" in result.error
+
+    @pytest.mark.asyncio
+    async def test_call_tool_exception_is_failure_not_fake_success(
+        self, mcp_integrator, mcp_manager
+    ):
+        mcp_manager.execute_tool = AsyncMock(
+            side_effect=RuntimeError("server went away")
+        )
+
+        result = await mcp_integrator._call_tool("test_tool", {})
+
+        assert result.success is False
+        assert "server went away" in result.error
+
+    @pytest.mark.asyncio
+    async def test_slow_tool_is_called_once_and_times_out(self, mcp_manager):
+        """A non-idempotent tool (e.g. paid image generation) must never be
+        silently re-run; it gets one attempt bounded by
+        mcp.max_tool_execution_time."""
+
+        async def slow(name, arguments):
+            await asyncio.sleep(5)
+
+        mcp_manager.execute_tool = AsyncMock(side_effect=slow)
+        mcp_manager.mcp_config.max_tool_execution_time = 0.05
+        integrator = MCPIntegrator(mcp_manager)
+        operation = Operation(
+            type=OperationType.MCP_TOOL_CALL,
+            description="Call slow tool",
+            data={"tool_name": "slow_tool", "arguments": {}},
+        )
+
+        result = await integrator.execute_operation(operation)
+
+        assert result.success is False
+        assert "timed out" in result.error
+        assert mcp_manager.execute_tool.await_count == 1
 
     @pytest.mark.asyncio
     async def test_preview_operation(self, mcp_integrator):
@@ -1064,6 +1122,62 @@ class TestAgentEngine:
         success = await agent_engine.rollback_operation(999)
 
         assert success is False
+
+
+def _saved_config_manager(tmp_path) -> ConfigManager:
+    config_manager = ConfigManager(str(tmp_path / "config.json"))
+    config = config_manager.get_config()
+    config.storage_path = str(tmp_path)
+    config_manager.save_config(config)
+    return config_manager
+
+
+class TestAgentEngineMcpWiring:
+    """MCP tool calls run on the connections the REPL/headless opened."""
+
+    def test_agent_engine_shares_the_live_mcp_manager(self, tmp_path):
+        from omnimancer.core.engine import CoreEngine
+
+        engine = CoreEngine(_saved_config_manager(tmp_path))
+        engine._initialize_agent_engine()
+
+        assert engine.mcp_manager is not None
+        assert engine.agent_engine is not None
+        assert engine.agent_engine.mcp_manager is engine.mcp_manager
+        assert engine.agent_engine.mcp_integrator.mcp_manager is engine.mcp_manager
+
+    @pytest.mark.asyncio
+    async def test_permission_rules_can_target_one_mcp_tool(self, tmp_path):
+        config_manager = _saved_config_manager(tmp_path)
+        config = config_manager.get_config()
+        config.permissions.always_deny = [
+            PermissionRule(tool="mcp_tool_call", matcher="^generate_image$")
+        ]
+
+        engine = AgentEngine.__new__(AgentEngine)
+        engine.config_manager = config_manager
+        engine.operation_history = []
+        engine.set_read_only(False)
+        engine._generate_preview = AsyncMock(return_value="preview")
+        engine._execute_operation = AsyncMock(
+            return_value=OperationResult(success=True, data="ok")
+        )
+
+        def mcp_call(tool_name):
+            return Operation(
+                type=OperationType.MCP_TOOL_CALL,
+                description=f"MCP {tool_name}",
+                data={"tool_name": tool_name, "arguments": {}},
+                requires_approval=False,
+            )
+
+        denied = await engine.execute_with_approval(mcp_call("generate_image"))
+        allowed = await engine.execute_with_approval(mcp_call("list_images"))
+
+        assert denied.success is False
+        assert "permission rule" in denied.error
+        assert allowed.success is True
+        engine._execute_operation.assert_awaited_once()
 
 
 if __name__ == "__main__":

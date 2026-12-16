@@ -376,6 +376,29 @@ class TestEscalation:
         # The escalation attempt is judged deterministically only.
         assert len(judge.calls) == 2
 
+    async def test_high_escalation_keeps_opted_in_mcp_tools(self, tmp_path):
+        # The high model takes over the story: it gets every built-in plus
+        # whatever MCP tools the story's workers were allowed.
+        worker = FakeWorker()
+        run = _run(
+            tmp_path,
+            _config(
+                max_retries=1,
+                escalation="high",
+                worker_tools=["Edit", "generate_image"],
+            ),
+            RecordingPresenter(),
+            worker,
+            FakeJudge(self._failing(2)),
+            tiers=_tiers(),
+        )
+        await run.run_plan(_plan(tmp_path, _story(tmp_path, "S1")))
+        last = worker.calls[-1]
+        assert last[1] == "claude:opus"
+        assert "generate_image" in last[4]
+        assert "Glob" in last[4]
+        assert len(last[4]) == len(set(last[4]))
+
     async def test_high_policy_deterministic_failure_blocks(self, tmp_path):
         bad = WorkerReport(
             story_id="S1", worker=HIGH, diff="+x", verify_exit=1, verify_output="FAIL"
@@ -562,6 +585,7 @@ class TestCancellationAndErrors:
         def planner_factory(*a, **k):
             captured["observer"] = k.get("on_tool_call")
             captured["max_iterations"] = k.get("max_iterations")
+            captured["worker_tools"] = k.get("worker_tools")
             planner = MagicMock()
             planner.plan = AsyncMock(
                 return_value=PlanResult(plan=_plan(tmp_path, _story(tmp_path, "S1")))
@@ -579,6 +603,8 @@ class TestCancellationAndErrors:
         observer = captured["observer"]
         assert observer is not None
         assert captured["max_iterations"] is None
+        # The planner learns which tools workers will have (incl. MCP).
+        assert captured["worker_tools"] == list(_config().worker_tools)
         await observer(MagicMock(name="Read"), MagicMock(error=None))
         assert any(e[0] == "planner_tool" for e in presenter.events)
 

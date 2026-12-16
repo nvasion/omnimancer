@@ -77,6 +77,27 @@ async def test_read_only_denies_mutation_and_execution_without_config_write(
     assert config_path.read_bytes() == before
 
 
+async def test_read_only_denies_mcp_tool_calls(tmp_path) -> None:
+    # MCP tools are opaque: one can write files or run anything, so a
+    # read-only session cannot let them through.
+    config_manager = ConfigManager(str(tmp_path / "config.json"))
+    config_manager.get_config()
+    engine = _read_only_engine(config_manager)
+
+    result = await engine.execute_with_approval(
+        Operation(
+            type=OperationType.MCP_TOOL_CALL,
+            description="MCP gemini-image/generate_image",
+            data={"tool_name": "generate_image", "arguments": {"prompt": "x"}},
+            requires_approval=False,
+        )
+    )
+
+    assert result.success is False
+    assert "permission rule" in (result.error or "")
+    engine._execute_operation.assert_not_awaited()
+
+
 async def test_marker_write_and_execution_are_denied(tmp_path) -> None:
     config_manager = ConfigManager(str(tmp_path / "config.json"))
     config_manager.get_config()

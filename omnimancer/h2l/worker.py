@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from ..cli.tool_handler import ToolHandler
+from ..cli.tool_handler import ToolHandler, mcp_tool_definitions
 from ..core.agent.status_core import EventType
 from ..core.agent.tool_definitions import CODING_AGENT_TOOLS
 from ..core.models import ChatContext, ToolCall, ToolDefinition, ToolResult
@@ -65,7 +65,9 @@ class WorkerRunner:
         allowed: Set[str] = set(worker_tools)
         if allow_read:
             allowed.add("Read")
-        tools = [t for t in CODING_AGENT_TOOLS if t.name in allowed]
+        # worker_tools may name connected MCP tools; nothing else is offered.
+        catalog = list(CODING_AGENT_TOOLS) + mcp_tool_definitions(self.agent_engine)
+        tools = [t for t in catalog if t.name in allowed]
         scope = set(story.files)
         handler = self._tool_handler_factory(self.agent_engine)
 

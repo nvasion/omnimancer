@@ -14,9 +14,11 @@ queue — so connect, every request, and disconnect all happen in the owning tas
 
 import asyncio
 import logging
+import re
 import shlex
 from contextlib import AsyncExitStack
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Dict, List, Optional, TextIO
 
 from ..core.models import MCPServerConfig, ToolCall, ToolDefinition, ToolResult
 from ..utils.errors import MCPConnectionError, MCPTimeoutError
@@ -36,6 +38,16 @@ def _require_sdk() -> None:
             "The 'mcp' package is required for MCP servers. "
             "Install it with: pip install mcp"
         ) from e
+
+
+def _server_log_path(server_name: str) -> Path:
+    """Per-server file that receives a stdio MCP server's stderr.
+
+    The SDK defaults a stdio server's stderr to ours, so its own logging
+    ("Processing request of type ListToolsRequest") would paint over the REPL.
+    """
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", server_name)
+    return Path.home() / ".omnimancer" / "logs" / "mcp" / f"{safe}.log"
 
 
 class MCPClient:
@@ -63,12 +75,15 @@ class MCPClient:
     def is_connected(self) -> bool:
         return self.connected and self._task is not None and not self._task.done()
 
-    def _build_transport(self, http_client: Any = None) -> Any:
+    def _build_transport(
+        self, http_client: Any = None, errlog: Optional[TextIO] = None
+    ) -> Any:
         """Return the SDK transport async-context-manager for this config.
 
         ``http_client`` (an httpx.AsyncClient carrying auth headers) is used for
-        the streamable-HTTP transport; it is created and lifetime-managed by the
-        caller (see ``_run_session``).
+        the streamable-HTTP transport; ``errlog`` receives a stdio server's
+        stderr. Both are created and lifetime-managed by the caller (see
+        ``_run_session``).
         """
         from mcp.client.sse import sse_client
         from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -86,7 +101,9 @@ class MCPClient:
                 args=args,
                 env={**cfg.env} if cfg.env else None,
             )
-            return stdio_client(params)
+            if errlog is None:
+                return stdio_client(params)
+            return stdio_client(params, errlog=errlog)
         if transport in ("sse", "http"):
             # The config validator guarantees url is set for remote transports.
             assert cfg.url is not None
@@ -136,8 +153,18 @@ class MCPClient:
                     http_client = await stack.enter_async_context(
                         httpx.AsyncClient(headers=cfg.headers)
                     )
+                errlog = None
+                if (cfg.transport or "stdio") == "stdio":
+                    log_path = _server_log_path(cfg.name)
+                    try:
+                        log_path.parent.mkdir(parents=True, exist_ok=True)
+                        errlog = stack.enter_context(
+                            open(log_path, "a", encoding="utf-8", errors="replace")
+                        )
+                    except OSError as e:  # unwritable home: keep SDK default
+                        logger.debug("No MCP server log at %s: %s", log_path, e)
                 streams = await stack.enter_async_context(
-                    self._build_transport(http_client=http_client)
+                    self._build_transport(http_client=http_client, errlog=errlog)
                 )
                 # streamable HTTP yields a 3-tuple (read, write, get_session_id).
                 read, write = streams[0], streams[1]
