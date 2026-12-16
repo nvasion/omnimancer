@@ -32,7 +32,7 @@ stages:
         action_type: bash
         action: |
           apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
-          pip install --upgrade pip
+          bash scripts/pip_install_retry.sh --upgrade pip
           git config user.name "Factory CI Bot"
           git config user.email "ci@factory.local"
           COMMIT_MSG=$(git log -1 --pretty=%B)
@@ -79,7 +79,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           black --check omnimancer tests scripts
         action_image: "python:3.11-slim"
         timeout: "5m"
@@ -88,7 +89,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           isort --check-only omnimancer tests scripts
         action_image: "python:3.11-slim"
         timeout: "5m"
@@ -97,7 +99,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           flake8 omnimancer tests --max-line-length=88 --extend-ignore=E203,W503
         action_image: "python:3.11-slim"
         timeout: "5m"
@@ -106,7 +109,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           mypy omnimancer --ignore-missing-imports
         action_image: "python:3.11-slim"
         timeout: "5m"
@@ -123,7 +127,8 @@ stages:
         test_command: |
           # slim images ship without git; the suite exercises git-backed @-file completion
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           pytest tests/ \
             --cov=omnimancer \
             --cov-report=xml \
@@ -137,7 +142,8 @@ stages:
         test_command: |
           # slim images ship without git; the suite exercises git-backed @-file completion
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           pytest tests/ \
             --cov=omnimancer \
             --cov-report=xml \
@@ -151,7 +157,8 @@ stages:
         test_command: |
           # slim images ship without git; the suite exercises git-backed @-file completion
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           pytest tests/ \
             --cov=omnimancer \
             --cov-report=xml \
@@ -170,7 +177,8 @@ stages:
         test_command: |
           # slim images ship without git; the suite exercises git-backed @-file completion
           apt-get update -qq && apt-get install -y -qq --no-install-recommends git
-          pip install --upgrade pip && pip install -e ".[dev]"
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]"
           pytest tests/integration/ \
             --tb=short \
             -v \
@@ -187,7 +195,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip bandit safety
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh bandit safety
           bandit -r omnimancer -ll -ii --skip B101,B104,B108,B301,B324,B403,B404,B601,B602,B603 -f json -o bandit-report.json
           safety check --json > safety-report.json || true
         action_image: "python:3.11-slim"
@@ -197,7 +206,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip pip-audit
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh pip-audit
           pip-audit --desc --format json > dependency-scan.json || true
         action_image: "python:3.11-slim"
         timeout: "10m"
@@ -206,7 +216,8 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install --upgrade pip && pip install -e ".[dev]" pip-licenses
+          bash scripts/pip_install_retry.sh --upgrade pip &&
+          bash scripts/pip_install_retry.sh -e ".[dev]" pip-licenses
           pip-licenses --format=json --with-urls --with-description > licenses.json
         action_image: "python:3.11-slim"
         timeout: "10m"
@@ -220,8 +231,8 @@ stages:
         type: build
         build_language: python
         build_command: |
-          pip install --upgrade pip build twine &&
-          pip install -e ".[dev]" &&
+          bash scripts/pip_install_retry.sh --upgrade pip build twine &&
+          bash scripts/pip_install_retry.sh -e ".[dev]" &&
           rm -rf dist/ build/ *.egg-info &&
           python -m build &&
           twine check dist/*
@@ -250,7 +261,7 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install twine
+          bash scripts/pip_install_retry.sh twine
           twine upload \
             --username __token__ \
             --password $PYPI_TOKEN \
@@ -265,7 +276,7 @@ stages:
         type: action
         action_type: bash
         action: |
-          pip install twine
+          bash scripts/pip_install_retry.sh twine
           twine upload \
             --repository-url https://test.pypi.org/legacy/ \
             --username __token__ \
