@@ -142,6 +142,10 @@ class CommandDispatchMixin:
             from .h2l_command import handle_h2l_command
 
             await handle_h2l_command(self, command)
+        elif slash_cmd == SlashCommand.SKILLS:
+            from .skills_command import handle_skills_command
+
+            await handle_skills_command(self, command)
         elif slash_cmd is not None:
             self._show_info(f"Command {slash_cmd.value} is not yet implemented")
 

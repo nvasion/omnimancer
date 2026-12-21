@@ -16,6 +16,7 @@ from typing import Any, Optional, cast
 from urllib.parse import urlparse, urlunparse
 
 from ..core.agent.types import Operation, OperationResult, OperationType
+from ..core.skill_loader import load_skill
 
 # ---------------------------------------------------------------------------
 # Web request constants and helpers
@@ -106,6 +107,29 @@ def _sanitize_url_for_log(url: str) -> str:
 
 
 logger = logging.getLogger(__name__)
+
+
+_OPERATION_PATTERNS = [
+    r"\[FILE_WRITE:[^\]]+\\?\].*?\[/FILE_WRITE\]",
+    r"\[FILE_READ:[^\]]+\\?\]",
+    r"\[COMMAND_EXEC\].*?\[/COMMAND_EXEC\]",
+    r"\[WEB_REQUEST:[^\]]+\]",
+    r"\[WEB_GET:[^\]]+\]",
+    r"\[WEB_POST:[^\]]+\]",
+    r"\[SAFE_EXEC\].*?\[/SAFE_EXEC\]",
+    r"\[SKILL:[a-z0-9_:-]+(?:\s+[^\]]*)?\]",
+]
+
+# The original message is already in conversation history; continuations only
+# need a reminder. A /skills body can be 64k, so cap what is re-sent each turn.
+_TASK_REMINDER_MAX_CHARS = 1_000
+_TASK_REMINDER_EXCERPT_CHARS = 500
+
+
+def _task_reminder(original_message: str) -> str:
+    if len(original_message) <= _TASK_REMINDER_MAX_CHARS:
+        return original_message
+    return original_message[:_TASK_REMINDER_EXCERPT_CHARS] + " […]"
 
 
 class AgentLoopMixin:
@@ -261,19 +285,9 @@ class AgentLoopMixin:
                     ):
                         self.console.print(line)
 
-            operation_patterns = [
-                r"\[FILE_WRITE:[^\]]+\\?\].*?\[/FILE_WRITE\]",
-                r"\[FILE_READ:[^\]]+\\?\]",
-                r"\[COMMAND_EXEC\].*?\[/COMMAND_EXEC\]",
-                r"\[WEB_REQUEST:[^\]]+\]",
-                r"\[WEB_GET:[^\]]+\]",
-                r"\[WEB_POST:[^\]]+\]",
-                r"\[SAFE_EXEC\].*?\[/SAFE_EXEC\]",
-            ]
-
             had_operations = any(
                 re.search(pattern, current_response.content, re.DOTALL)
-                for pattern in operation_patterns
+                for pattern in _OPERATION_PATTERNS
             )
 
             if not had_operations:
@@ -293,7 +307,7 @@ class AgentLoopMixin:
                 " Here are the results:\n\n"
                 f"{executed_response}\n\n"
                 "What should I do next to complete"
-                f" the task: {original_message}"
+                f" the task: {_task_reminder(original_message)}"
             )
 
             try:
@@ -554,6 +568,29 @@ class AgentLoopMixin:
                             match.group(0),
                             msg,
                         )
+
+            # SKILL (loaded whole: never truncated)
+            skill_pattern = r"\[SKILL:([a-z0-9_:-]+)(?:\s+([^\]]*))?\]"
+            skill_results: dict[Any, Any] = {}
+            for match in re.finditer(skill_pattern, response_content):
+                name = match.group(1)
+                args = (match.group(2) or "").strip()
+                key = (name, args)
+                if key not in skill_results:
+                    skill_results[key] = await load_skill(
+                        name,
+                        args,
+                        getattr(self.engine, "agent_engine", None),
+                        "marker",
+                    )
+                skill_result = skill_results[key]
+                if skill_result.success:
+                    replacement = f"📘 Skill '{name}' loaded:\n{skill_result.content}"
+                else:
+                    replacement = (
+                        f"❌ Failed to load skill '{name}': {skill_result.error}"
+                    )
+                updated_response = updated_response.replace(match.group(0), replacement)
 
             # FILE_READ
             file_read_pattern = r"\[FILE_READ:([^\]]+)\\?\]"

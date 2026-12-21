@@ -97,11 +97,13 @@ Every agent-facing change must work on both paths. The fork is
 
 - **Native path** — `cli/tool_handler.py`: `CODING_AGENT_TOOLS` (`core/agent/tool_definitions.py`)
   deliberately mirrors Claude Code's names/schemas (Read, Write, Edit, Bash, Glob, Grep,
-  WebFetch). `Edit` is synthesized client-side (read → unique-match replace → write);
+  WebFetch). `Skill` is a separate `SKILL_TOOL`, appended by `ToolHandler.get_tool_definitions()`
+  only while skills are enabled; it stays out of `CODING_AGENT_TOOLS` because H2L hands that
+  list to its planner and workers. `Edit` is synthesized client-side (read → unique-match replace → write);
   `Glob`/`Grep` become real `find`/`grep -rE` shell-outs with dir pruning; empty matches
   return "No X found" text (grep exit 1 = success) so the repeat tracker doesn't kill the
   turn. `RepeatedCallTracker`: identical call runs twice, nudges at 3, aborts the turn at 5.
-  Results truncated head+tail at 16k chars. `AUTO_APPROVED_TOOLS = {Read, Glob, Grep, WebFetch}`.
+  Results truncated head+tail at 16k chars. `AUTO_APPROVED_TOOLS = {Read, Glob, Grep, WebFetch, Skill}`.
 - **Marker path** — `cli/agent_loop.py` (`AgentLoopMixin`): regex markers `[FILE_WRITE:…]`,
   `[FILE_READ:…]`, `[FIND:…]`, `[SEARCH:…]`, `[LOCATE:…]`, `[SAFE_EXEC]…[/SAFE_EXEC]`
   (fixed safe-command allowlist), `[COMMAND_EXEC]` (with `<!--read-only|modifies-system-->`
@@ -156,6 +158,7 @@ registry — first call does disk I/O against `~/.omnimancer/commands/`),
 `command_dispatch.py` (the live handlers, 2429 lines), `dynamic_commands.py` (user commands
 as `.json`/`.py`/`.sh`, cannot shadow built-ins). Unknown `/foo` falls through to chat
 verbatim. `/exit` aliases to `/quit` only in the parser (absent from completion).
+`skills_command.py` holds the `/skills` handler (list, problems, invoke), the way `h2l_command.py` keeps its own; discovery and loading live in `core/skills.py` and `core/skill_loader.py`.
 
 Input stack: prompt_toolkit `PromptInput` when TTY and `OMNIMANCER_PLAIN_INPUT != "1"`
 (multiline, Enter submits, trailing `\` or Esc+Enter continues, Shift+Tab cycles `/accept`
@@ -351,6 +354,10 @@ sequenceDiagram
     end
     CLI->>N: finally: fire() → notify-cmd subprocess + turn_complete hook
 ```
+
+### Skills (on-demand `SKILL.md`)
+
+`core/skills.py::discover_skills` walks the skill roots (project `.omnimancer/skills`, user `~/.omnimancer/skills`, project `.claude/skills`, user `~/.claude/skills`, then enabled Claude Code plugins from `installed_plugins.json`, named `<plugin>:<skill>`; depth 3, hidden dirs skipped, first source wins) and returns a `SkillCatalog` of `Skill`s plus `SkillProblem`s. `cli/system_prompts.py` renders a compact listing (10k chars, 200-char descriptions) into the agent prompt on the native path, the marker path, headless, and subagents. A load goes through `core/skill_loader.py`: `resolve_skill` (exact, unique plugin-suffix, or suggestions), a FILE_READ `Operation` through `AgentEngine.execute_with_approval` (auto-approved; `readable_check_for` hides skills the security layer would refuse), then `render_skill_body` (frontmatter stripped, literal `$ARGUMENTS` substitution, 64k cap). Entry points: the native `Skill` tool (`cli/tool_handler.py`), the `[SKILL:name args]` marker (`cli/agent_loop.py`), and `/skills [name [args]]` (`cli/skills_command.py`, which skips `@file` expansion on the skill text). `allowed-tools` frontmatter grants nothing. `OMNIMANCER_SKILLS=0` disables it all.
 
 ### Rate-limit fallback
 

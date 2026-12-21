@@ -783,7 +783,9 @@ class CommandLineInterface(
 
     def _get_agent_capabilities_prompt(self) -> str:
         """Get system prompt for agent capabilities."""
-        return get_agent_capabilities_prompt()
+        return get_agent_capabilities_prompt(
+            agent_engine=getattr(self.engine, "agent_engine", None)
+        )
 
     def _cycle_session_approval_mode(self) -> None:
         """Shift+Tab handler: advance the /accept session approval mode."""
@@ -908,8 +910,9 @@ class CommandLineInterface(
             command: Chat message command whose completion is owned by the caller.
         """
 
-        # Show user message
-        self._show_user_message(command.content)
+        # Show user message (a short summary when the submitter supplied one,
+        # e.g. /skills; the full content is still what is sent).
+        self._show_user_message(command.parameters.get("display_text", command.content))
 
         # e: prefix — enhance the draft first (PromptFoundry port). Parity
         # with the user's Claude Code hook: the enhanced prompt is sent
@@ -960,7 +963,14 @@ class CommandLineInterface(
 
         from .file_mentions import expand_file_mentions
 
-        message_content, mentions = expand_file_mentions(effective_content, Path.cwd())
+        if command.parameters.get("skip_file_mentions"):
+            # Text the user did not type (a loaded skill): no @file injection.
+            message_content = effective_content
+            mentions = []  # type: ignore[var-annotated]
+        else:
+            message_content, mentions = expand_file_mentions(
+                effective_content, Path.cwd()
+            )
         for mention in mentions:
             if mention.injected:
                 self.console.print(f"[dim]  @{mention.path} injected[/dim]")
@@ -1060,7 +1070,9 @@ class CommandLineInterface(
         tool_handler = ToolHandler(agent_engine)
         tools = tool_handler.get_tool_definitions()
 
-        agent_prompt = build_agent_prompt(supports_tools=True)
+        agent_prompt = build_agent_prompt(
+            supports_tools=True, agent_engine=agent_engine
+        )
         current_message = f"{agent_prompt}\n\nUser: {user_message}"
 
         provider = getattr(self.engine, "current_provider", None)

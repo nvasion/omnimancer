@@ -41,7 +41,7 @@ For the deepest architectural detail (data-flow diagrams, the full gotcha list, 
 - `omnimancer/cli/` - REPL, headless runner, agent loops, slash commands
   - `interface.py` - entry point (`main`), click flags, the interactive REPL. `CommandLineInterface(DisplayMixin, CompletionMixin, AgentLoopMixin, CommandDispatchMixin)`: the base-class order is load-bearing, because the later mixins declare display methods as typing stubs and `DisplayMixin` must come first in the MRO.
   - `headless.py` - the `omn -p` one-shot runner: output formats, exit codes, iteration cap
-  - `tool_handler.py` - the NATIVE tool path (Read, Write, Edit, Bash, Glob, Grep, WebFetch) and `RepeatedCallTracker`
+  - `tool_handler.py` - the NATIVE tool path (Read, Write, Edit, Bash, Glob, Grep, WebFetch, Skill) and `RepeatedCallTracker`
   - `agent_loop.py` - the MARKER fallback path (`AgentLoopMixin`) with fuzzy file matching
   - `commands.py` - `SlashCommand` enum, parsing, lazy global registry
   - `command_dispatch.py` - the live slash-command handlers (about 2.4k lines)
@@ -53,6 +53,7 @@ For the deepest architectural detail (data-flow diagrams, the full gotcha list, 
   - `headless_checkpoint.py` - resumable headless checkpoints (`omn --resume`)
   - `h2l_command.py` - the `/h2l` slash command and its TUI presenter
   - `h2l_headless.py` - the `--h2l` headless surface
+  - `skills_command.py` - the `/skills` slash command: list skills and problems, or invoke one (`/skills <name> [args]`)
   - also `approval_integration.py`, `approval_prompt.py`, `approval_formatter.py`, `display.py`, `completion.py`, `pt_completion.py`, `prompt_input.py`, `file_mentions.py`, `usage.py`
 - `omnimancer/core/` - engine and business logic
   - `engine.py` - `CoreEngine`: providers, chat state, MCP, hooks, rate-limit backoff, fallback
@@ -63,6 +64,8 @@ For the deepest architectural detail (data-flow diagrams, the full gotcha list, 
   - `config_migration.py`, `config_validator.py` - schema migrations and validation
   - `env_loader.py` - `OMNIMANCER_*` environment overrides
   - `hooks.py` - `HooksManager` for the five lifecycle events
+  - `skills.py` - skill discovery (`SkillCatalog`, `discover_skills`): pure filesystem plus frontmatter
+  - `skill_loader.py` - skill loading: resolve a name, FILE_READ through `execute_with_approval`, render the body
   - `rate_limit_fallback.py` - provider-switch fallback on 429 or quota errors; `fallback_manager.py` is a second, mostly parallel system used via AgentEngine only
   - `prompt_enhancer.py` - the `e:` prefix and `/enhance`
   - `provider_capabilities.py` - the declared capability table, enforced only by tests
@@ -98,7 +101,7 @@ The fork is `engine.provider_supports_tools()`, and it does different jobs on th
 - **Headless (`cli/headless.py`)**: always uses native tool calling. The check only changes the system-prompt text. There is no marker fallback, so markers from a non-tool provider render as dead text. The cap is `MAX_TOOL_ITERATIONS=25`, resolved as `--max-iterations`, then the `OMNIMANCER_MAX_ITERATIONS` env var, then the default.
 - `headless.py` reimplements the agent loop, so loop changes usually land in both `interface.py` and `headless.py`.
 
-**Native path** (`cli/tool_handler.py`): `CODING_AGENT_TOOLS` in `core/agent/tool_definitions.py` deliberately mirror Claude Code's names and schemas: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`. `Edit` is synthesized client-side (read, unique-match replace, write). `Glob` and `Grep` shell out to real `find` and `grep -rE` with directory pruning, and an empty match returns "No X found" text so the repeat tracker does not kill the turn. `RepeatedCallTracker` lets an identical call run twice, nudges at 3, and aborts the turn at 5. Results are truncated head-plus-tail at 16k characters. `AUTO_APPROVED_TOOLS` is Read, Glob, Grep, WebFetch.
+**Native path** (`cli/tool_handler.py`): `CODING_AGENT_TOOLS` in `core/agent/tool_definitions.py` deliberately mirror Claude Code's names and schemas: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`. `Skill` is deliberately a separate `SKILL_TOOL`, appended by `ToolHandler.get_tool_definitions()` only while skills are enabled; keep it out of `CODING_AGENT_TOOLS`, because H2L hands that list to its planner and workers. `Edit` is synthesized client-side (read, unique-match replace, write). `Glob` and `Grep` shell out to real `find` and `grep -rE` with directory pruning, and an empty match returns "No X found" text so the repeat tracker does not kill the turn. `RepeatedCallTracker` lets an identical call run twice, nudges at 3, and aborts the turn at 5. Results are truncated head-plus-tail at 16k characters. `AUTO_APPROVED_TOOLS` is Read, Glob, Grep, WebFetch, Skill.
 
 **Marker path** (`cli/agent_loop.py`): regex operation markers for providers without tool calling (cohere, ollama, perplexity, claude-code). `[COMMAND_EXEC]` carries AI-self-reported `read-only` or `modifies-system` metadata; the independent re-check is SecurityManager downstream. Web markers have an SSRF guard that blocks private, loopback, and metadata IPs, with a 10k response cap. The outer loop ends on a substring match against done-indicators, which also matches inside words like "incomplete".
 
@@ -176,6 +179,18 @@ Built on the official `mcp` SDK (pinned `<2`). It is a soft dependency twice ove
 - **Permission rules** (`core/security/permission_rules.py`, `/permissions`): allow, ask, and deny rules persisted in config.
 - **Subagents** (`cli/subagent.py`, `/subagents`): a focused task with its own system prompt, a restricted tool allowlist, an optional model override, and its own conversation context, so the parent conversation is never touched.
 
+### Skills
+
+`SKILL.md` skills load on demand: `core/skills.py` discovers them, `core/skill_loader.py` loads them, `cli/skills_command.py` is `/skills`. The agent prompt carries a compact listing (names plus one-line descriptions); the model loads a body with the native `Skill` tool or the `[SKILL:name]` marker, the user with `/skills <name> [args]`. A bare name resolves to a unique `<plugin>:<name>` match.
+
+- **Source precedence, first wins**: project `.omnimancer/skills`, user `~/.omnimancer/skills`, project `.claude/skills`, user `~/.claude/skills`, then enabled Claude Code plugins named `<plugin>:<skill>` (paths only from `installed_plugins.json`, never a glob of the plugin cache).
+- **Gate**: a load is a FILE_READ through `execute_with_approval` (auto-approved), so permission rules, hooks, and hard-restricted paths still apply. The model supplies a name, never a path.
+- **`allowed-tools` / `tools` frontmatter grants nothing.** Both keys are ignored.
+- **Read-blocked skills are hidden** from the listing and shown as problems in `/skills`; there is no skill exception in `PermissionController` or `SecurityManager`.
+- **Caps**: the listing is 10k characters (`OMNIMANCER_SKILLS_BYTES`), descriptions 200 characters; a loaded body is 64k and bypasses the 16k tool-output truncation. Fenced code blocks in skill bodies are kept.
+- **Skill text submitted by `/skills` skips `@file` expansion.**
+- **Switches**: `OMNIMANCER_SKILLS=0` disables everything; `OMNIMANCER_SKILLS_CLAUDE=0` disables the `.claude` and plugin sources. `tests/conftest.py` sets `OMNIMANCER_SKILLS=0` for the whole suite; skills tests opt back in.
+
 ### Fleet and the orchestration surface
 
 - **Fleet**: agents emit `omn.event.v1` JSONL to `~/.omnimancer/events/` (`OMNIMANCER_EVENTS=0` disables, `OMNIMANCER_EVENTS_DIR` overrides). `omn fleet` tails those files. It is pre-dispatched from `sys.argv` in `main()` so the main click command's flag surface stays byte-identical for orchestrators that parse it. Textual is imported lazily behind an install hint. `omn_fleet_hook.py` duplicates the schema constants on purpose so it can stay stdlib-only and start fast; keep it in sync with `events/schema.py`.
@@ -252,21 +267,22 @@ Authoring rules that follow from this: use inline code and lists, NEVER fenced c
 - `omn -p "..." --h2l --high entry:model --low entry:model` - headless H2L
 - `omn fleet` - the fleet dashboard; install with `pip install 'omnimancer-cli[tui]'`
 
-**Slash commands**: `/help`, `/models`, `/model`, `/switch`, `/clear`, `/save`, `/load`, `/quit` (alias `/exit`), `/status`, `/list`, `/providers`, `/tools`, `/mcp`, `/history`, `/add-model`, `/remove-model`, `/list-custom-models`, `/agent`, `/config`, `/hooks`, `/permissions`, `/accept`, `/enhance`, `/prompts`, `/subagents`, `/fallback`, `/h2l`. An unknown `/foo` falls through to chat verbatim.
+**Slash commands**: `/help`, `/models`, `/model`, `/switch`, `/clear`, `/save`, `/load`, `/quit` (alias `/exit`), `/status`, `/list`, `/providers`, `/tools`, `/mcp`, `/history`, `/add-model`, `/remove-model`, `/list-custom-models`, `/agent`, `/config`, `/hooks`, `/permissions`, `/accept`, `/enhance`, `/prompts`, `/subagents`, `/fallback`, `/h2l`, `/skills` (list; `/skills <name> [args]` invokes). An unknown `/foo` falls through to chat verbatim.
 
 **Input**: prompt_toolkit when on a TTY and `OMNIMANCER_PLAIN_INPUT` is not `1` (multiline, Enter submits, a trailing backslash or Esc then Enter continues, Shift+Tab cycles the `/accept` mode, double Ctrl+C exits); otherwise plain `input()` with readline completion. An `e:` prefix runs the prompt enhancer, and `@file` expands a file mention.
 
-**Environment variables**: `OMNIMANCER_<PROVIDER>_API_KEY`, `OMNIMANCER_<PROVIDER>_MODEL`, `OMNIMANCER_<PROVIDER>_BASE_URL`, `OMNIMANCER_DEFAULT_PROVIDER`, `OMNIMANCER_MAX_ITERATIONS`, `OMNIMANCER_RATE_LIMIT_RETRIES`, `OMNIMANCER_RATE_LIMIT_BASE_DELAY`, `OMNIMANCER_RATE_LIMIT_MAX_DELAY`, `OMNIMANCER_CHECKPOINT`, `OMNIMANCER_CHECKPOINT_DIR`, `OMNIMANCER_PROMPT_CACHE`, `OMNIMANCER_INSTRUCTION_BYTES`, `OMNIMANCER_PLAIN_INPUT`, `OMNIMANCER_EVENTS`, `OMNIMANCER_EVENTS_DIR`.
+**Environment variables**: `OMNIMANCER_<PROVIDER>_API_KEY`, `OMNIMANCER_<PROVIDER>_MODEL`, `OMNIMANCER_<PROVIDER>_BASE_URL`, `OMNIMANCER_DEFAULT_PROVIDER`, `OMNIMANCER_MAX_ITERATIONS`, `OMNIMANCER_RATE_LIMIT_RETRIES`, `OMNIMANCER_RATE_LIMIT_BASE_DELAY`, `OMNIMANCER_RATE_LIMIT_MAX_DELAY`, `OMNIMANCER_CHECKPOINT`, `OMNIMANCER_CHECKPOINT_DIR`, `OMNIMANCER_PROMPT_CACHE`, `OMNIMANCER_INSTRUCTION_BYTES`, `OMNIMANCER_PLAIN_INPUT`, `OMNIMANCER_EVENTS`, `OMNIMANCER_EVENTS_DIR`, `OMNIMANCER_SKILLS`, `OMNIMANCER_SKILLS_CLAUDE`, `OMNIMANCER_SKILLS_BYTES`.
 
 ## Agent Mode Capabilities
 
-When agent mode is on (`/agent on`), tool-capable providers call native tools: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`, plus MCP tools and subagents.
+When agent mode is on (`/agent on`), tool-capable providers call native tools: `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebFetch`, `Skill` (while skills are enabled), plus MCP tools and subagents.
 
 Providers without tool calling use operation markers, in the interactive REPL only:
 
 - **Execute commands**: `[COMMAND_EXEC] command [/COMMAND_EXEC]`
 - **Read and write files**: `[FILE_READ:path]`, `[FILE_WRITE:path] content [/FILE_WRITE]`, `[FILE_DELETE:path]`
 - **Search**: `[FIND:pattern]` finds files by glob, `[SEARCH:text]` searches file contents, `[LOCATE:filename]` locates a file by name with fuzzy matching
+- **Skills**: `[SKILL:name]` or `[SKILL:name args]` loads a listed skill (auto-approved FILE_READ)
 - **Safe execution**: `[SAFE_EXEC] command [/SAFE_EXEC]` runs a fixed read-only allowlist and is auto-approved
 - **Web requests**: `[WEB_GET:url]`, `[WEB_POST:url]`, `[WEB_REQUEST:url]`
 - **Fuzzy matching**: `[LOCATE:]`, `[FILE_READ:]`, and `[FILE_DELETE:]` auto-correct typos in file names at a 70 percent similarity threshold, searching recursively
@@ -276,7 +292,7 @@ Every operation on either path goes through the operation gate, and existing fil
 ## Security and Approval
 
 - **Approval required**: file writes (with an automatic diff preview), file deletions, and command execution
-- **Auto-approved**: `Read`, `Glob`, `Grep`, `WebFetch`; file reads, the `[SAFE_EXEC]` allowlist, and web GET requests
+- **Auto-approved**: `Read`, `Glob`, `Grep`, `WebFetch`, `Skill`; file reads, the `[SAFE_EXEC]` allowlist, and web GET requests
 - **Rules beat modes**: permission rules (`deny > ask > allow`) sit above the `/accept` approval modes
 - **Deny by default**: no approval callback means deny
 - **No bypass**: hard-restricted paths cannot be written under any combination of approval, `always_allow`, or full trust

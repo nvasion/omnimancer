@@ -349,3 +349,47 @@ class TestWorkflowIntegration:
         # For now, this is a placeholder that could be expanded
         # with real integration testing
         pass
+
+
+class TestContinuationMessageCap:
+    """A long original message (e.g. a /skills body) is not re-sent in full."""
+
+    @pytest.fixture
+    def cli(self):
+        engine = Mock(spec=CoreEngine)
+        engine.send_message = AsyncMock()
+        cli = CommandLineInterface(engine)
+        cli.progress_indicator = Mock()
+        cli.console = Mock()
+        return cli
+
+    async def _continuation_for(self, cli, original):
+        first = Mock()
+        first.content = "[COMMAND_EXEC] ls [/COMMAND_EXEC]"
+        first.model_used = "m"
+        done = Mock()
+        done.content = "Task is complete."
+        done.model_used = "m"
+        done.is_success = True
+        cli.engine.send_message.side_effect = [done]
+        with patch.object(
+            cli,
+            "_parse_and_execute_operations",
+            new=AsyncMock(return_value="✅ Command executed"),
+        ):
+            with patch.object(cli, "_show_assistant_message"):
+                await cli._execute_continuous_workflow(original, first)
+        return cli.engine.send_message.await_args.args[0]
+
+    async def test_long_original_message_is_excerpted(self, cli):
+        original = "S" * 500 + "T" * 9_500
+        sent = await self._continuation_for(cli, original)
+        assert original not in sent
+        assert "T" not in sent
+        assert ("S" * 500 + " […]") in sent
+        assert len(sent) < 1_000
+
+    async def test_short_original_message_is_embedded_unchanged(self, cli):
+        original = "analyze the workspace " * 40  # 880 chars
+        sent = await self._continuation_for(cli, original)
+        assert sent.endswith(f"the task: {original}")

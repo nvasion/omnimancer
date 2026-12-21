@@ -118,6 +118,7 @@ Provider & Model Management:
 
 Agent Management:
 /agent     - Manage agent mode (on/off/status)
+/skills    - List skills, or load one: /skills <name> [args]
 /accept    - Session approval mode: /accept [edits|all|off]
              (Shift+Tab at the prompt cycles it)
 
@@ -257,6 +258,12 @@ Tips:
                 "  /subagents                     list configured subagents\n"
                 "  /subagents run <name> <task>   run a subagent on a task"
             ),
+            "skills": (
+                "List discovered skills, or load one into the conversation.\n\n"
+                "Usage:\n"
+                "  /skills                  list skills, shadowed skills, problems\n"
+                "  /skills <name> [args]    load a skill and submit it as a message"
+            ),
             "h2l": (
                 "High-to-low: the high model plans and judges, low models "
                 "execute stories.\n\n"
@@ -367,7 +374,9 @@ Model available: {'Yes' if model_info else 'No'}"""
         self.console.print(status_panel)
 
     def _show_user_message(self, message: str) -> None:
-        user_panel = Panel(message, title="You", border_style="green")
+        # Text, not str: user text (and skill bodies) must never be parsed as
+        # Rich markup — a stray "[/tag]" would raise MarkupError.
+        user_panel = Panel(Text(message), title="You", border_style="green")
         self.console.print(user_panel)
 
     def _show_assistant_message(self, message: str, model: str) -> None:

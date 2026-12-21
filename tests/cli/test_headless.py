@@ -1181,6 +1181,90 @@ class TestMaxIterationsEnv:
             assert runner._max_iterations == MAX_TOOL_ITERATIONS
 
 
+class TestHeadlessSkills:
+    @pytest.mark.asyncio
+    async def test_headless_model_loads_skill(self, tmp_path, monkeypatch):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from omnimancer.cli.headless import HeadlessRunner, OutputFormat
+        from omnimancer.core.skill_loader import SkillLoadResult
+
+        monkeypatch.delenv("OMNIMANCER_SKILLS", raising=False)
+        monkeypatch.delenv("OMNIMANCER_SKILLS_CLAUDE", raising=False)
+        monkeypatch.delenv("OMNIMANCER_SKILLS_BYTES", raising=False)
+        home = tmp_path / "home"
+        cwd = tmp_path / "proj"
+        home.mkdir()
+        cwd.mkdir()
+        (cwd / ".git").mkdir()
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+        monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: cwd))
+        monkeypatch.setattr(
+            "omnimancer.cli.system_prompts.load_project_instructions", lambda: ""
+        )
+        d = home / ".omnimancer" / "skills" / "demo"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            "---\nname: demo\ndescription: does a demo thing\n---\nBODY\n",
+            encoding="utf-8",
+        )
+
+        first = ChatResponse(
+            content="",
+            model_used="test-model",
+            tokens_used=5,
+            stop_reason="tool_use",
+            tool_calls=[ToolCall(name="Skill", arguments={"skill": "demo"})],
+        )
+        final = ChatResponse(
+            content="Used the skill.",
+            model_used="test-model",
+            tokens_used=5,
+            stop_reason="end_turn",
+            tool_calls=None,
+        )
+        done = ChatResponse(
+            content="DONE",
+            model_used="test-model",
+            tokens_used=1,
+            stop_reason="end_turn",
+            tool_calls=None,
+        )
+        mock_engine = MagicMock()
+        mock_engine.runtime_identity.return_value = ("p", "test-model")
+        mock_engine.provider_supports_tools = MagicMock(return_value=True)
+        mock_engine.provider_supports_native_tool_history = MagicMock(
+            return_value=False
+        )
+        mock_engine.send_message_with_tools = AsyncMock(
+            side_effect=[first, final, done]
+        )
+        mock_engine.agent_engine = MagicMock()
+
+        runner = HeadlessRunner(
+            engine=mock_engine,
+            output_format=OutputFormat.TEXT,
+            no_approval=True,
+            verbose=False,
+        )
+        runner._emitter._stdout = StringIO()
+
+        loaded = SkillLoadResult(success=True, content='Skill "demo" loaded ...BODY')
+        with patch(
+            "omnimancer.cli.tool_handler.load_skill",
+            new=AsyncMock(return_value=loaded),
+        ):
+            exit_code = await runner.run("use the demo skill")
+
+        assert exit_code == 0
+        calls = mock_engine.send_message_with_tools.call_args_list
+        first_message, sent_tools = calls[0][0][0], calls[0][0][1]
+        assert "- demo: " in first_message
+        assert "Skill" in [t.name for t in sent_tools]
+        assert "BODY" in calls[1][0][0]
+
+
 class TestHeadlessMcpLifecycle:
     """omn -p connects configured MCP servers for the run, then closes them."""
 

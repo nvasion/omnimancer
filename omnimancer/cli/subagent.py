@@ -22,7 +22,9 @@ from ..core.provider_resolver import (
     resolve_entry,
     resolve_provider,
 )
+from ..core.skills import discover_skills, readable_check_for
 from ..events import emitter as fleet_events
+from .system_prompts import render_skills_section
 from .tool_handler import ToolHandler
 
 logger = logging.getLogger(__name__)
@@ -143,6 +145,15 @@ class SubAgentRunner:
             session_id=run_id,
         )
         message = f"{definition.prompt}\n\n{task}" if definition.prompt else task
+        if any(t.name == "Skill" for t in tools):
+            catalog = discover_skills(path_readable=readable_check_for(agent_engine))
+            section = render_skills_section(catalog, "native").strip()
+            if section:
+                message = (
+                    f"{definition.prompt}\n\n{section}\n\n{task}"
+                    if definition.prompt
+                    else f"{section}\n\n{task}"
+                )
         tool_calls_made: List[str] = []
         output = ""
         iterations = 0

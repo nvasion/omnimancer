@@ -574,7 +574,9 @@ class HeadlessRunner:
         self._emitter.emit_init(model)
 
         supports_tools = self._engine.provider_supports_tools()
-        agent_prompt = build_agent_prompt(supports_tools=supports_tools)
+        agent_prompt = build_agent_prompt(
+            supports_tools=supports_tools, agent_engine=agent_engine
+        )
 
         tool_handler = ToolHandler(agent_engine)
         tools = tool_handler.get_tool_definitions()
