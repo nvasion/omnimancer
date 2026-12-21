@@ -11,7 +11,7 @@
     "License": "MIT License",
     "Name": "PyYAML",
     "URL": "https://pyyaml.org/",
-    "Version": "6.0.4"
+    "Version": "6.0.5"
   },
   {
     "Description": "Pygments is a syntax highlighting package written in Python.",
@@ -235,7 +235,7 @@
     "License": "MIT License",
     "Name": "linkify-it-py",
     "URL": "https://github.com/tsutsu3/linkify-it-py",
-    "Version": "2.2.0"
+    "Version": "2.2.1"
   },
   {
     "Description": "Powerful and Pythonic XML processing library combining libxml2/libxslt with the ElementTree API.",
@@ -256,7 +256,7 @@
     "License": "MIT License",
     "Name": "markdown-it-py",
     "URL": "https://github.com/executablebooks/markdown-it-py",
-    "Version": "4.3.0"
+    "Version": "4.4.0"
   },
   {
     "Description": "McCabe checker, plugin for flake8",
@@ -277,7 +277,7 @@
     "License": "MIT License",
     "Name": "mdit-py-plugins",
     "URL": "https://github.com/executablebooks/mdit-py-plugins",
-    "Version": "0.7.0"
+    "Version": "0.8.0"
   },
   {
     "Description": "Markdown URL utilities",
@@ -291,14 +291,14 @@
     "License": "Apache-2.0",
     "Name": "multidict",
     "URL": "https://github.com/aio-libs/multidict",
-    "Version": "7.2.1"
+    "Version": "7.3.0"
   },
   {
     "Description": "Optional static typing for Python",
     "License": "MIT",
     "Name": "mypy",
     "URL": "https://www.mypy-lang.org/",
-    "Version": "2.4.1"
+    "Version": "2.5.0"
   },
   {
     "Description": "Type system extensions for programs checked with the mypy type checker.",
@@ -312,7 +312,7 @@
     "License": "MIT License",
     "Name": "omnimancer-cli",
     "URL": "https://github.com/nvasion/omnimancer",
-    "Version": "0.3.10"
+    "Version": "0.3.11"
   },
   {
     "Description": "Core utilities for Python packages",
@@ -333,7 +333,7 @@
     "License": "MIT",
     "Name": "platformdirs",
     "URL": "https://github.com/tox-dev/platformdirs",
-    "Version": "4.14.10"
+    "Version": "4.15.1"
   },
   {
     "Description": "plugin and hook calling mechanisms for python",
@@ -487,14 +487,14 @@
     "License": "MIT",
     "Name": "soupsieve",
     "URL": "https://github.com/facelessuser/soupsieve",
-    "Version": "4.1.4"
+    "Version": "4.1.5"
   },
   {
     "Description": "SSE plugin for Starlette",
     "License": "BSD-3-Clause",
     "Name": "sse-starlette",
     "URL": "https://github.com/sysid/sse-starlette",
-    "Version": "3.7.1"
+    "Version": "4.0.1"
   },
   {
     "Description": "The little ASGI library that shines.",
@@ -536,7 +536,7 @@
     "License": "BSD-3-Clause",
     "Name": "uvicorn",
     "URL": "https://uvicorn.dev/",
-    "Version": "0.56.0"
+    "Version": "0.58.0"
   },
   {
     "Description": "Yet another URL library",
