@@ -60,6 +60,7 @@ class AgentEngine(CoreEngine):
         self,
         config_manager: ConfigManager,
         base_path: Optional[Path] = None,
+        mcp_manager: Optional[Any] = None,
     ):
         """
         Initialize the agent engine.
@@ -68,8 +69,13 @@ class AgentEngine(CoreEngine):
             config_manager: Configuration manager instance
             base_path: Base path for file system operations
                 (defaults to current directory)
+            mcp_manager: The owning engine's MCP manager. MCP tool calls run
+                on its connections; without it this engine would hold a second
+                manager that nothing ever connects.
         """
         super().__init__(config_manager)
+        if mcp_manager is not None:
+            self.mcp_manager = mcp_manager
 
         # Initialize enhanced approval system first
         self.approval_workflow = ApprovalWorkflow()
@@ -112,12 +118,15 @@ class AgentEngine(CoreEngine):
         Args:
             enabled: Whether session-level read-only rules should be active.
         """
+        # MCP tools are opaque (one can write files or run anything), so a
+        # read-only session denies them too.
         denied_tools = (
             OperationType.FILE_WRITE,
             OperationType.FILE_DELETE,
             OperationType.DIRECTORY_CREATE,
             OperationType.DIRECTORY_DELETE,
             OperationType.COMMAND_EXECUTE,
+            OperationType.MCP_TOOL_CALL,
         )
         rules = (
             [PermissionRule(tool=operation.value) for operation in denied_tools]
@@ -163,8 +172,8 @@ class AgentEngine(CoreEngine):
         """Build a JSON-safe hook payload and matcher target for an operation.
 
         The match target is the most specific actionable string available (the
-        command, path, or URL) so matchers like ``^rm\\b`` work intuitively;
-        it falls back to the operation type otherwise.
+        command, path, URL, or MCP tool name) so matchers like ``^rm\\b`` work
+        intuitively; it falls back to the operation type otherwise.
         """
         op_type = (
             operation.type.value
@@ -173,7 +182,7 @@ class AgentEngine(CoreEngine):
         )
         data = operation.data or {}
         target = ""
-        for key in ("command", "path", "file_path", "url"):
+        for key in ("command", "path", "file_path", "url", "tool_name"):
             value = data.get(key)
             if isinstance(value, str) and value:
                 target = value

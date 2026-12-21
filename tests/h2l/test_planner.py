@@ -1,9 +1,10 @@
 """Planner: high model explores, submits a validated plan via a tool (PRD §3)."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from omnimancer.core.models import ChatResponse, ToolCall, ToolResult
+from omnimancer.core.models import ChatResponse, ToolCall, ToolDefinition, ToolResult
 from omnimancer.h2l.planner import SUBMIT_PLAN_TOOL, Planner
 
 
@@ -345,6 +346,58 @@ class TestPlanner:
         await planner.plan("g")
         first = provider.send_message_with_tools.call_args_list[0][0][0]
         assert "Exploration budget" not in first
+
+    def _mcp_planner(self, tmp_path, provider, worker_tools):
+        tools = [
+            ToolDefinition(
+                name="generate_image",
+                description="Generate an image from a prompt",
+                parameters={"type": "object", "properties": {}},
+                server_name="gemini-image",
+            ),
+            ToolDefinition(
+                name="delete_everything",
+                description="Not for workers",
+                parameters={"type": "object", "properties": {}},
+                server_name="other",
+            ),
+        ]
+        client = SimpleNamespace(
+            server_name="mcp", is_connected=True, tools={t.name: t for t in tools}
+        )
+        agent_engine = MagicMock()
+        agent_engine.mcp_manager = SimpleNamespace(clients={"mcp": client})
+        planner = Planner(
+            provider, agent_engine, cwd=tmp_path, worker_tools=worker_tools
+        )
+        handler = MagicMock()
+        handler.execute_tool_call = AsyncMock(return_value=ToolResult(content="ok"))
+        planner._tool_handler_factory = lambda e: handler
+        return planner
+
+    async def test_worker_mcp_tools_described_but_not_offered(self, tmp_path):
+        provider = _provider([_submit(_plan_args(tmp_path)), _resp("ok")])
+        planner = self._mcp_planner(
+            tmp_path, provider, worker_tools=["Edit", "generate_image"]
+        )
+        await planner.plan("g")
+        first = provider.send_message_with_tools.call_args_list[0][0][0]
+        assert "Workers can also call these MCP tools" in first
+        assert "- generate_image: Generate an image from a prompt" in first
+        # MCP effects are not in the diff the judge sees; verify must prove them.
+        assert "prove its effect in `verify`" in first
+        assert "delete_everything" not in first
+        # The planner stays read-only: MCP tools are opaque.
+        offered = provider.send_message_with_tools.call_args_list[0][0][2]
+        assert "generate_image" not in {t.name for t in offered}
+
+    async def test_no_mcp_section_without_opted_in_tools(self, tmp_path):
+        provider = _provider([_submit(_plan_args(tmp_path)), _resp("ok")])
+        planner = self._mcp_planner(tmp_path, provider, worker_tools=["Edit"])
+        await planner.plan("g")
+        first = provider.send_message_with_tools.call_args_list[0][0][0]
+        assert "generate_image" not in first
+        assert "Workers can also call these MCP tools" not in first
 
     async def test_default_planner_is_unbounded(self, tmp_path):
         reads = [

@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -151,6 +152,50 @@ class TestMCPClient:
                 headers={"Authorization": "Bearer x"},
             )
             MCPClient(cfg)._build_transport()
+
+    @pytest.mark.asyncio
+    async def test_stdio_server_stderr_goes_to_log_not_terminal(
+        self, stdio_config, capfd, tmp_path, monkeypatch
+    ):
+        # A stdio server's own logging ("Processing request of type
+        # ListToolsRequest") must not paint over the REPL; it goes to a
+        # per-server log file instead.
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        client = MCPClient(stdio_config)
+        await client.connect()
+        try:
+            await client.list_tools()
+        finally:
+            await client.disconnect()
+
+        assert "Processing request of type" not in capfd.readouterr().err
+        log = tmp_path / ".omnimancer" / "logs" / "mcp" / "test_server.log"
+        # FastMCP's rich handler wraps the line, so match the pieces.
+        logged = log.read_text()
+        assert "Processing request of type" in logged
+        assert "ListToolsRequest" in logged
+
+    @pytest.mark.asyncio
+    async def test_stdio_connects_when_log_dir_unwritable(
+        self, stdio_config, tmp_path, monkeypatch
+    ):
+        # A file where the logs directory should be makes mkdir fail.
+        (tmp_path / ".omnimancer").write_text("not a directory")
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        client = MCPClient(stdio_config)
+        await client.connect()
+        try:
+            assert client.is_connected is True
+        finally:
+            await client.disconnect()
+
+    def test_stdio_log_filename_is_sanitized(self, tmp_path, monkeypatch):
+        from omnimancer.mcp.client import _server_log_path
+
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        path = _server_log_path("../evil/name:1")
+        assert path.parent == tmp_path / ".omnimancer" / "logs" / "mcp"
+        assert path.name == ".._evil_name_1.log"
 
     @pytest.mark.asyncio
     async def test_connect_discovers_tools(self, connected_client):

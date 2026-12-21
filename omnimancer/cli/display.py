@@ -206,9 +206,14 @@ Tips:
             ),
             "tools": ("List available MCP tools.\n\n" "Usage: /tools"),
             "mcp": (
-                "Manage MCP servers.\n\n"
-                "Usage: /mcp <action>\n"
-                "Actions: status, health, reload, list"
+                "Manage MCP servers.\n\nUsage:\n"
+                "  /mcp [status]                 - Show MCP status\n"
+                "  /mcp health | reload | servers\n"
+                "  /mcp tools [server]           - List tools\n"
+                "  /mcp connect | disconnect [server]\n"
+                "  /mcp add <name> <command> [args...]\n"
+                "  /mcp add <name> --url <url> [--transport sse|http]\n"
+                "  /mcp remove <name>"
             ),
             "save": ("Save conversation.\n\n" "Usage: /save [filename]"),
             "load": ("Load conversation.\n\n" "Usage: /load <filename>"),

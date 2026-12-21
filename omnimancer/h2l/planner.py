@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 from pydantic import ValidationError
 
 from ..cli.system_prompts import get_directory_context, load_project_instructions
-from ..cli.tool_handler import ToolHandler
+from ..cli.tool_handler import ToolHandler, mcp_tool_definitions
 from ..core.agent.tool_definitions import CODING_AGENT_TOOLS
 from ..core.models import ChatContext, ToolCall, ToolDefinition, ToolResult
 from .loop import IsolatedLoop
@@ -177,8 +177,13 @@ class Planner:
         on_tool_call: Optional[Any] = None,
         on_wait: Optional[Any] = None,
         allow_bash: bool = True,
+        worker_tools: Optional[List[str]] = None,
     ) -> None:
         self.provider = provider
+        # The tools workers get. Connected MCP tools named here are described
+        # to the planner (never offered: MCP tools are opaque, the planner is
+        # read-only) so it can write stories that use them.
+        self.worker_tools = list(worker_tools or [])
         self.agent_engine = agent_engine
         self.cwd = Path(cwd)
         self.max_iterations = max_iterations
@@ -212,6 +217,22 @@ class Planner:
             parts.append(
                 f"Exploration budget: {self.max_iterations} turns. Read what you "
                 "need, then record the stories and submit before it runs out."
+            )
+        worker_mcp = [
+            t
+            for t in mcp_tool_definitions(self.agent_engine)
+            if t.name in self.worker_tools
+        ]
+        if worker_mcp:
+            listed = "\n".join(
+                f"- {t.name}: {(t.description or '').strip()}" for t in worker_mcp
+            )
+            parts.append(
+                "Workers can also call these MCP tools:\n"
+                f"{listed}\n"
+                "A story that uses one must name the tool and give its exact "
+                "arguments. Its effect is not in the diff the reviewer sees, "
+                "so prove its effect in `verify`."
             )
         parts.append(f"Goal: {goal}")
         return "\n\n".join(parts)

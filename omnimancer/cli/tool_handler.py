@@ -144,6 +144,35 @@ _FIND_PRUNE = "".join(f" -not -path '*/{d}/*'" for d in _EXCLUDED_DIRS)
 _GREP_EXCLUDES = "".join(f" --exclude-dir={d}" for d in _EXCLUDED_DIRS)
 
 
+def mcp_tool_definitions(agent_engine: Any) -> List[ToolDefinition]:
+    """Tools of the engine's connected MCP servers, minus any built-in name.
+
+    A server cannot shadow a built-in (an MCP tool named ``Bash`` would
+    otherwise bypass the command checks), and the first server to advertise
+    a name wins.
+    """
+    manager = getattr(agent_engine, "mcp_manager", None)
+    clients = getattr(manager, "clients", None)
+    if not isinstance(clients, dict):
+        return []
+    tools: List[ToolDefinition] = []
+    seen = set(TOOL_TO_OPERATION)
+    for client in clients.values():
+        if getattr(client, "is_connected", False) is not True:
+            continue
+        for tool in client.tools.values():
+            if tool.name in seen:
+                logger.warning(
+                    "Skipping MCP tool '%s' from '%s': name already in use",
+                    tool.name,
+                    client.server_name,
+                )
+                continue
+            seen.add(tool.name)
+            tools.append(tool)
+    return tools
+
+
 class ToolHandler:
     """Executes tool calls from providers via the AgentEngine."""
 
@@ -154,7 +183,32 @@ class ToolHandler:
         tools = list(CODING_AGENT_TOOLS)
         if skills_enabled():
             tools.append(SKILL_TOOL)
-        return tools
+        return tools + mcp_tool_definitions(self.agent_engine)
+
+    def _mcp_tool_call_to_operation(self, tool_call: ToolCall) -> Optional[Operation]:
+        tool = next(
+            (
+                t
+                for t in mcp_tool_definitions(self.agent_engine)
+                if t.name == tool_call.name
+            ),
+            None,
+        )
+        if tool is None:
+            return None
+        args_preview = json.dumps(tool_call.arguments, default=str)
+        if len(args_preview) > 300:
+            args_preview = args_preview[:300] + "..."
+        return Operation(
+            type=OperationType.MCP_TOOL_CALL,
+            description=f"MCP {tool.server_name}/{tool.name}: {args_preview}",
+            data={
+                "tool_name": tool.name,
+                "server_name": tool.server_name,
+                "arguments": tool_call.arguments,
+            },
+            requires_approval=not tool.auto_approved,
+        )
 
     async def execute_tool_call(self, tool_call: ToolCall) -> ToolResult:
         # ToolCall normalizes JSON-string arguments on construction; anything
@@ -460,7 +514,7 @@ class ToolHandler:
     def _tool_call_to_operation(self, tool_call: ToolCall) -> Optional[Operation]:
         name = tool_call.name
         if name not in TOOL_TO_OPERATION:
-            return None
+            return self._mcp_tool_call_to_operation(tool_call)
 
         args = tool_call.arguments
 

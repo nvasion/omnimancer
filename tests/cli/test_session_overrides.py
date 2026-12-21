@@ -81,6 +81,12 @@ async def test_headless_provider_override_does_not_persist(monkeypatch, tmp_path
         async def initialize_providers(self):
             return None
 
+        async def initialize_mcp(self):
+            return None
+
+        async def shutdown_mcp(self):
+            return None
+
     async def fake_run(self, prompt):
         return 0
 
